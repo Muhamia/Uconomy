@@ -1,0 +1,184 @@
+package com.uconomy.data.repository
+
+import com.uconomy.data.model.Bill
+import com.uconomy.data.model.Category
+import com.uconomy.data.model.UconomyException
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.test.runTest
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+/**
+ * 分类管理测试（设计书 3.1.1 / 3.6）。
+ */
+class LedgerRepositoryCategoryTest : RepositoryTestBase() {
+
+    @Test
+    fun `首次启动写入预设分类`() = runTest {
+        val expense = repo.categories(isIncome = false).first()
+        assertEquals(
+            listOf("餐饮", "日用", "交通", "购物", "居住", "娱乐", "医疗", "教育", "人情", "其他"),
+            expense.map { it.name },
+        )
+        assertTrue(expense.all { it.isPreset })
+        assertEquals((0..9).toList(), expense.map { it.sortOrder })
+
+        val income = repo.categories(isIncome = true).first()
+        assertEquals(
+            listOf("工资", "奖金", "红包", "分红", "股票", "其他"),
+            income.map { it.name },
+        )
+        assertTrue(income.all { it.isPreset })
+    }
+
+    @Test
+    fun `addCategory 去首尾空格并追加到末尾`() = runTest {
+        val id = repo.addCategory("  宠物  ", isIncome = false)
+
+        val categories = repo.categories(isIncome = false).first()
+        val added = categories.first { it.id == id }
+        assertEquals("宠物", added.name)
+        assertFalse(added.isPreset)
+        assertEquals(10, added.sortOrder)
+        assertEquals("宠物", categories.last().name)
+    }
+
+    @Test
+    fun `同一方向内分类名唯一 不同方向允许同名`() = runTest {
+        repo.addCategory("宠物", isIncome = false)
+
+        assertThrowsSuspend(UconomyException.InvalidArgument::class) {
+            repo.addCategory("宠物", isIncome = false)
+        }
+
+        // 收入方向允许与支出同名
+        val incomeId = repo.addCategory("宠物", isIncome = true)
+        assertTrue(incomeId > 0)
+    }
+
+    @Test
+    fun `分类名不能是保留名未归类`() = runTest {
+        assertThrowsSuspend(UconomyException.InvalidArgument::class) {
+            repo.addCategory(Category.RESERVED_NAME, isIncome = false)
+        }
+        assertThrowsSuspend(UconomyException.InvalidArgument::class) {
+            repo.addCategory("  未归类  ", isIncome = true)
+        }
+    }
+
+    @Test
+    fun `分类名去空格后必须为 1 到 10 字`() = runTest {
+        assertThrowsSuspend(UconomyException.InvalidArgument::class) {
+            repo.addCategory("   ", isIncome = false)
+        }
+        assertThrowsSuspend(UconomyException.InvalidArgument::class) {
+            repo.addCategory("一二三四五六七八九十一", isIncome = false)
+        }
+
+        val id = repo.addCategory("一二三四五六七八九十", isIncome = false)
+        assertTrue(id > 0)
+    }
+
+    @Test
+    fun `renameCategory 同步更新同方向的账单`() = runTest {
+        val categoryId = repo.addCategory("宠物", isIncome = false)
+        val billId = repo.add(bill(amount = 100.0, category = "宠物"))
+
+        repo.renameCategory(categoryId, "猫粮")
+
+        assertEquals("猫粮", repo.billById(billId)!!.category)
+        assertTrue(repo.categories(isIncome = false).first().any { it.name == "猫粮" })
+    }
+
+    @Test
+    fun `renameCategory 不影响另一方向的同名分类及其账单`() = runTest {
+        val expenseCategoryId = repo.addCategory("宠物", isIncome = false)
+        repo.addCategory("宠物", isIncome = true)
+        val expenseBill = repo.add(bill(amount = 20.0, category = "宠物", isIncome = false))
+        val incomeBill = repo.add(bill(amount = 50.0, category = "宠物", isIncome = true))
+
+        repo.renameCategory(expenseCategoryId, "猫粮")
+
+        assertEquals("猫粮", repo.billById(expenseBill)!!.category)
+        assertEquals("宠物", repo.billById(incomeBill)!!.category)
+    }
+
+    @Test
+    fun `预设分类不可改名`() = runTest {
+        val presetId = repo.categories(isIncome = false).first().first { it.name == "餐饮" }.id
+
+        assertThrowsSuspend(UconomyException.PresetLocked::class) {
+            repo.renameCategory(presetId, "吃饭")
+        }
+    }
+
+    @Test
+    fun `renameCategory 的重名校验与新增一致`() = runTest {
+        val id = repo.addCategory("宠物", isIncome = false)
+
+        assertThrowsSuspend(UconomyException.InvalidArgument::class) {
+            repo.renameCategory(id, "餐饮")
+        }
+        assertThrowsSuspend(UconomyException.InvalidArgument::class) {
+            repo.renameCategory(id, Category.RESERVED_NAME)
+        }
+        assertThrowsSuspend(UconomyException.InvalidArgument::class) {
+            repo.renameCategory(id, "  ")
+        }
+    }
+
+    @Test
+    fun `renameCategory 改成相同名称是幂等的`() = runTest {
+        val id = repo.addCategory("宠物", isIncome = false)
+        val billId = repo.add(bill(amount = 9.0, category = "宠物"))
+
+        repo.renameCategory(id, "宠物")
+
+        assertEquals("宠物", repo.billById(billId)!!.category)
+    }
+
+    @Test
+    fun `renameCategory 的 id 不存在时抛 NotFound`() = runTest {
+        assertThrowsSuspend(UconomyException.NotFound::class) {
+            repo.renameCategory(999L, "新名字")
+        }
+    }
+
+    @Test
+    fun `deleteCategory 返回受影响账单数并让账单退回待归类`() = runTest {
+        val id = repo.addCategory("宠物", isIncome = false)
+        val first = repo.add(bill(amount = 10.0, category = "宠物"))
+        val second = repo.add(bill(amount = 20.0, category = "宠物"))
+        repo.add(bill(amount = 30.0, category = "餐饮"))
+
+        val affected = repo.deleteCategory(id)
+
+        assertEquals(2, affected)
+        val pending = repo.pendingBills().first()
+        assertEquals(setOf(first, second), pending.map { it.id }.toSet())
+        assertTrue(pending.all { it.category == "" && it.status == Bill.STATUS_PENDING })
+        assertFalse(repo.categories(isIncome = false).first().any { it.name == "宠物" })
+    }
+
+    @Test
+    fun `预设分类不可删除`() = runTest {
+        val presetId = repo.categories(isIncome = false).first().first { it.name == "其他" }.id
+
+        assertThrowsSuspend(UconomyException.PresetLocked::class) {
+            repo.deleteCategory(presetId)
+        }
+    }
+
+    @Test
+    fun `categories 的 Flow 在新增分类后自动推送`() = runTest {
+        val before = repo.categories(isIncome = false).first().size
+
+        repo.addCategory("宠物", isIncome = false)
+
+        val after = repo.categories(isIncome = false).first()
+        assertEquals(before + 1, after.size)
+        assertEquals("宠物", after.last().name)
+    }
+}

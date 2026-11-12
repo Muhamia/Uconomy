@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+
+    <!--
+        本模块只提供数据层（Room + Repository），不含任何 UI。
+        因此没有 Activity，也不需要网络权限：所有读写都在本地数据库完成（离线优先）。
+    -->
+    <application
+        android:name=".UconomyApplication"
+        android:allowBackup="true"
+        android:label="Uconomy"
+        android:supportsRtl="true" />
+
+</manifest>

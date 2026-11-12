@@ -1,33 +1,20 @@
-# Python
-__pycache__/
-*.py[cod]
-*.egg-info/
-.pytest_cache/
-.mypy_cache/
-.ruff_cache/
-.venv/
-venv/
-env/
-dist/
+# Gradle / Android
+.gradle/
 build/
+local.properties
+captures/
+.externalNativeBuild/
+.cxx/
+*.hprof
 
-# ?????
-uconomy.db
-*.sqlite
-*.log
-*.tmp
-
-# ????? .env.example ?????
-.env
-*.pem
-*.key
-
-# IDE / ??
-.vscode/
+# IDE
 .idea/
-.vs/
-.codeartsdoer/
-*.user
-Thumbs.db
-desktop.ini
+*.iml
 .DS_Store
+
+# Kotlin
+.kotlin/
+
+# CodeArts
+.codeartsdoer/
+.merkle-snapshot.json

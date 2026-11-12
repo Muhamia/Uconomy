@@ -1,0 +1,44 @@
+package com.uconomy.data.local
+
+import com.uconomy.data.local.entity.BillEntity
+import com.uconomy.data.local.entity.CategoryEntity
+import com.uconomy.data.model.Bill
+import com.uconomy.data.model.Category
+
+/**
+ * Entity ↔ 领域模型 的相互转换。
+ *
+ * 分开存放的原因：领域模型（`data/model`）不依赖 Room，Room 类型不出现在 Repository 之外，
+ * 这样领域模型可以被纯 JVM 单测直接使用，也方便将来换存储实现。
+ */
+internal fun BillEntity.toDomain(): Bill = Bill(
+    id = id,
+    amount = amount,
+    category = category,
+    time = time,
+    isIncome = isIncome,
+    note = note,
+    source = source,
+    status = status,
+    externalKey = externalKey,
+)
+
+internal fun Bill.toEntity(): BillEntity = BillEntity(
+    id = id,
+    amount = amount,
+    category = category,
+    time = time,
+    isIncome = isIncome,
+    note = note,
+    source = source,
+    status = status,
+    externalKey = externalKey,
+)
+
+internal fun CategoryEntity.toDomain(): Category = Category(
+    id = id,
+    name = name,
+    isIncome = isIncome,
+    isPreset = isPreset,
+    sortOrder = sortOrder,
+)
