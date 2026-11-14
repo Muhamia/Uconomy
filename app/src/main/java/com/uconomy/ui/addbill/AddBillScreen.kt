@@ -56,6 +56,7 @@ fun AddBillRoute(
     initialNote: String = "",
     initialTime: Long = 0L,
     linkedEventId: Long = 0L,
+    editingBillId: Long = 0L,
 ) {
     val viewModel: AddBillViewModel = viewModel(
         factory = AddBillViewModel.factory(
@@ -63,6 +64,7 @@ fun AddBillRoute(
             initialNote = initialNote,
             initialTime = initialTime,
             linkedEventId = linkedEventId,
+            editingBillId = editingBillId,
         ),
     )
     val state by viewModel.uiState.collectAsStateWithLifecycle()
@@ -107,7 +109,7 @@ fun AddBillScreen(
     Scaffold(
         topBar = {
             TopAppBar(
-                title = { Text("新增记账") },
+                title = { Text(if (state.isEditing) "编辑记账" else "新增记账") },
                 navigationIcon = {
                     IconButton(onClick = onBack) {
                         Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "返回")

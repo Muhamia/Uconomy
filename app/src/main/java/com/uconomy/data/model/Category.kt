@@ -3,7 +3,8 @@ package com.uconomy.data.model
 /**
  * 分类（领域模型），与设计书 3.1.2 一致。
  *
- * [isPreset] 为 true 时表示预设分类：不可改名、不可删除。
+ * [isPreset] 为 true 时表示该分类由首次建库时播种写入：可以改名、换图标、删除，
+ * 也可以在后续版本里通过迁移批量修正，但它不是「只读」标记。
  * [sortOrder] 小的在前；预设分类顺序固定，自定义分类追加在预设分类之后。
  */
 data class Category(

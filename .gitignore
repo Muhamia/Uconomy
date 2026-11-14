@@ -18,3 +18,4 @@ captures/
 # CodeArts
 .codeartsdoer/
 .merkle-snapshot.json
+.opencode/

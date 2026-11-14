@@ -2,7 +2,7 @@
   "formatVersion": 1,
   "database": {
     "version": 1,
-    "identityHash": "626e82514fda702911837bb5c5f8861c",
+    "identityHash": "22b124e98af9015d29b537b4c7bfa48f",
     "entities": [
       {
         "tableName": "bills",
@@ -104,7 +104,7 @@
       },
       {
         "tableName": "categories",
-        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `name` TEXT NOT NULL, `isIncome` INTEGER NOT NULL, `isPreset` INTEGER NOT NULL, `sortOrder` INTEGER NOT NULL, `emoji` TEXT NOT NULL)",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `name` TEXT NOT NULL, `isIncome` INTEGER NOT NULL, `isPreset` INTEGER NOT NULL, `sortOrder` INTEGER NOT NULL)",
         "fields": [
           {
             "fieldPath": "id",
@@ -134,12 +134,6 @@
             "fieldPath": "sortOrder",
             "columnName": "sortOrder",
             "affinity": "INTEGER",
-            "notNull": true
-          },
-          {
-            "fieldPath": "emoji",
-            "columnName": "emoji",
-            "affinity": "TEXT",
             "notNull": true
           }
         ],
@@ -177,7 +171,7 @@
     "views": [],
     "setupQueries": [
       "CREATE TABLE IF NOT EXISTS room_master_table (id INTEGER PRIMARY KEY,identity_hash TEXT)",
-      "INSERT OR REPLACE INTO room_master_table (id,identity_hash) VALUES(42, '626e82514fda702911837bb5c5f8861c')"
+      "INSERT OR REPLACE INTO room_master_table (id,identity_hash) VALUES(42, '22b124e98af9015d29b537b4c7bfa48f')"
     ]
   }
 }

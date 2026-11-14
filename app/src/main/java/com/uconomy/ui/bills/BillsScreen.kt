@@ -24,7 +24,6 @@ import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Menu
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -49,8 +48,10 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import com.uconomy.data.model.Bill
 import com.uconomy.data.model.Summary
 import com.uconomy.data.repository.LedgerRepository
+import com.uconomy.ui.common.BillActionDialog
 import com.uconomy.ui.common.BillRow
 import com.uconomy.ui.common.DaySectionHeader
+import com.uconomy.ui.common.DeleteBillDialog
 import com.uconomy.ui.common.formatAmount
 import com.uconomy.ui.common.formatMonthTitle
 import com.uconomy.ui.common.startOfDay
@@ -92,6 +93,11 @@ fun BillsScreen(
     onMenuClick: () -> Unit,
 ) {
     val snackbarHostState = remember { SnackbarHostState() }
+    LaunchedEffect(state.infoMessage) {
+        val message = state.infoMessage ?: return@LaunchedEffect
+        snackbarHostState.showSnackbar(message)
+        onEvent(BillsEvent.InfoShown)
+    }
     LaunchedEffect(state.errorMessage) {
         val message = state.errorMessage ?: return@LaunchedEffect
         snackbarHostState.showSnackbar(message)
@@ -111,13 +117,13 @@ fun BillsScreen(
                     TextButton(onClick = { onEvent(BillsEvent.ToggleViewMode) }) {
                         Text(if (state.viewMode == BillsViewMode.LIST) "日历" else "列表")
                     }
+                    // 记账入口固定在顶栏右侧，和左侧抽屉按钮对称：
+                    // 悬浮 FAB 会压住列表最后一条账单，长列表下尤其明显。
+                    IconButton(onClick = { onEvent(BillsEvent.AddClicked) }) {
+                        Icon(Icons.Default.Add, contentDescription = "记一笔")
+                    }
                 },
             )
-        },
-        floatingActionButton = {
-            FloatingActionButton(onClick = { onEvent(BillsEvent.AddClicked) }) {
-                Icon(Icons.Default.Add, contentDescription = "记一笔")
-            }
         },
         snackbarHost = { SnackbarHost(snackbarHostState) },
     ) { padding ->
@@ -178,7 +184,7 @@ fun BillsScreen(
                             BillRow(
                                 bill = bill,
                                 emoji = state.categoryEmoji[bill.category],
-                                onClick = { onEvent(BillsEvent.BillClicked(bill.id)) },
+                                onClick = { onEvent(BillsEvent.BillClicked(bill)) },
                             )
                         }
                     }
@@ -187,7 +193,7 @@ fun BillsScreen(
                         BillRow(
                             bill = bill,
                             emoji = state.categoryEmoji[bill.category],
-                            onClick = { onEvent(BillsEvent.BillClicked(bill.id)) },
+                            onClick = { onEvent(BillsEvent.BillClicked(bill)) },
                         )
                     }
                 }
@@ -213,6 +219,18 @@ fun BillsScreen(
             }
         }
     }
+
+    BillActionDialog(
+        bill = state.actionTarget,
+        onEdit = { onEvent(BillsEvent.EditClicked) },
+        onDelete = { onEvent(BillsEvent.DeleteClicked) },
+        onDismiss = { onEvent(BillsEvent.ActionDismissed) },
+    )
+    DeleteBillDialog(
+        bill = state.deleteTarget,
+        onConfirm = { onEvent(BillsEvent.DeleteConfirmed) },
+        onDismiss = { onEvent(BillsEvent.DeleteDismissed) },
+    )
 }
 
 @Composable

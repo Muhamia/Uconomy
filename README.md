@@ -39,7 +39,7 @@
 | 账单增删改查     | 金额、分类、时间、收支方向、备注、来源、状态             |
 | 通知自动录入去重 | `externalKey` 全局唯一，重复推送只保留一条               |
 | 待归类流程       | 通知录入 → `pending` → 用户归类 → `confirmed` → 参与统计 |
-| 分类管理         | 预设分类只读；自定义分类可增删改，改名/删除自动同步账单  |
+| 分类管理         | 预设与自定义分类一视同仁，均可改名/换图标/删除，变更自动同步账单 |
 | 区间查询         | 周 / 月 / 年 / 任意区间 / 某一天，全部 `Flow` 自动刷新   |
 | 统计             | 收支合计与结余、饼图分类占比、折线图趋势（自动补齐空桶） |
 | 通知自动记账     | 读取微信/支付宝支付通知 → 生成「待归类」账单（含前台支付）；解析不出金额的落「无法识别」 |
@@ -175,7 +175,7 @@ AlarmManager ──▶ notification/DailyReminderReceiver ──▶ DailyReminde
 Architecture 文档要求数据层作为「唯一可信数据源（SSOT）」暴露给 UI。记账数据只属于本机用户，没有多端同步需求（设计书未要求联网），因此：
 
 - **没有** REST API、没有服务器、没有鉴权——数据不出设备，天然满足隐私要求；
-- Repository 的公开函数就是"接口契约"，签名与设计书第 3 章一致；唯一的扩展是按设计书 §2.9 增加了分类 `emoji`（`Category.emoji`、`addCategory` / `updateCategoryEmoji`），其余签名未变；
+- Repository 的公开函数就是"接口契约"，签名与设计书第 3 章一致。**唯一的结构性扩展**是分类图标 `emoji`（`Category.emoji`、`addCategory` / `updateCategoryEmoji`）：设计书 3.1.2 的分类模型没有图标字段，这是为列表与分类选择器显示而加的，随数据库 v3 引入，其余签名未变；
 - 将来若要做云同步，只需在 Repository 下方增加 `RemoteDataSource`，UI 层代码不用改。
 
 ### 3.3 单向数据流（UDF）配合方式
@@ -333,7 +333,7 @@ suspend fun updateCategoryEmoji(id: Long, emoji: String)
 suspend fun deleteCategory(id: Long): Int                // 返回变为未归类的账单数
 ```
 
-- 预设分类（`isPreset = true`）改名/删除/换图标抛 `PresetLocked`；
+- `isPreset` 只表示「首次建库时播种」，不代表只读：预设分类同样可以改名、换图标、删除；
 - 名称去首尾空格后 1–10 字，同方向内唯一，「未归类」为保留名；
 - `emoji` 去首尾空格后按 Unicode 码点计 1–2 个字符（兼容 `☕`、`🏠`、`✈️`），否则抛 `InvalidArgument`；
 - 改名：同一事务内更新分类表 + 同步账单的 `category`；
@@ -397,7 +397,7 @@ suspend fun purgeResolvedEventsBefore(cutoff: Long): Int  // 清理已处理事�
 
 常量集中在 `Bill` / `Category` / `NotificationEvent` 的 `companion object` 里（`STATUS_CONFIRMED`、`SOURCE_NOTIFICATION`、`APP_SOURCE_WECHAT`、`OUTCOME_NEEDS_MANUAL`、`RESERVED_NAME`…），避免魔法字符串散落。
 
-### 6.2 表结构（Room 导出，`app/schemas/…/3.json` 为当前契约快照）
+### 6.2 表结构（Room 导出，`app/schemas/…/3.json` 为当前契约快照；`1.json` / `2.json` 是升级起点的历史快照，`version` 分别为 1 和 2）
 
 **bills**
 
@@ -431,11 +431,11 @@ suspend fun purgeResolvedEventsBefore(cutoff: Long): Int  // 清理已处理事�
 | `isIncome`  | INTEGER | NOT NULL | 0 支出 / 1 收入               |
 | `isPreset`  | INTEGER | NOT NULL | 1 表示预设，只读              |
 | `sortOrder` | INTEGER | NOT NULL | 小的在前                      |
-| `emoji`     | TEXT    | NOT NULL | 分类图标，1–2 个 Unicode 码点 |
+| `emoji`     | TEXT    | NOT NULL | 分类图标，1–2 个 Unicode 码点（v3 新增；迁移后先为 `''`，再回填预设图标） |
 
 索引：`UNIQUE(name, isIncome)`（同方向内唯一，跨方向允许同名）、`(isIncome, sortOrder)`（列表查询顺序）。
 
-**notification_events**
+**notification_events**（v3 新增，通知自动记账的审计日志）
 
 | 列                | 类型    | 约束     | 说明                                       |
 | ----------------- | ------- | -------- | ------------------------------------------ |
@@ -463,8 +463,15 @@ suspend fun purgeResolvedEventsBefore(cutoff: Long): Int  // 清理已处理事�
 
 不通过 DAO 是因为 `onCreate` 阶段 DAO 尚未就绪；同一事务保证「有表必有分类」，不会出现空分类的中间态。
 
-> 版本 2 起，预设末位分类由「其他」调整为「快递」（支出）/「兼职」（收入）。
-> 已有 v1 数据库会通过 `MIGRATION_1_2` 同步改名，并一并更新引用该分类的账单，无需清空数据。
+### 6.4 数据库版本与迁移
+
+| 版本 | 结构变更                                                                    | 数据变更                                                   | 迁移            |
+| ---- | --------------------------------------------------------------------------- | ---------------------------------------------------------- | --------------- |
+| v1   | 初版：`bills` + `categories`（5 列，无图标）                                | 播种预设分类，末位为「其他」                               | —               |
+| v2   | **无**（`1.json` 与 `2.json` 的建表语句逐字相同）                           | 预设末位「其他」→「快递」/「兼职」，并同步改写引用它的账单 | `MIGRATION_1_2` |
+| v3   | `categories` 增 `emoji`；`bills` 增 `appSource`；新增 `notification_events` | 回填预设分类图标                                           | `MIGRATION_2_3` |
+
+历史快照 `1.json` / `2.json` **不可再改**——它们代表已发布到用户设备上的真实结构，改了迁移测试就失去基准。`MIGRATION_2_3` 补列走 `ensureColumn`（先查 `PRAGMA table_info` 再决定是否 `ALTER TABLE`），对「已经带 `emoji` 的中间状态」同样安全，重复执行不报错。
 
 ### 6.4 迁移（当前 `version = 3`）
 
@@ -503,8 +510,6 @@ suspend fun purgeResolvedEventsBefore(cutoff: Long): Int  // 清理已处理事�
 | 名称去空格后 1–10 字                 | `InvalidArgument` |
 | 同方向内不重名                       | `InvalidArgument` |
 | 不能叫「未归类」                     | `InvalidArgument` |
-| 预设分类不可改名/删除                | `PresetLocked`    |
-| 预设分类不可换图标                   | `PresetLocked`    |
 | `emoji` 去空格后 1–2 个 Unicode 码点 | `InvalidArgument` |
 | 分类 id 不存在                       | `NotFound`        |
 | 账单分类不存在或方向不匹配           | `InvalidArgument` |
@@ -515,7 +520,6 @@ suspend fun purgeResolvedEventsBefore(cutoff: Long): Int  // 清理已处理事�
 sealed class UconomyException(message: String) : Exception(message) {
     class InvalidArgument(message: String) : UconomyException(message)  // 入参不合法
     class NotFound(message: String) : UconomyException(message)         // id 不存在
-    class PresetLocked(message: String) : UconomyException(message)     // 动预设分类
 }
 ```
 
@@ -551,10 +555,10 @@ sealed class UconomyException(message: String) : Exception(message) {
 
 ## 9. 测试
 
-当前 **160 个用例全部通过**（`TimeRangesTest` 15 / `BillValidatorTest` 15 / `StatisticsCalculatorTest` 6 /
-`LedgerRepositoryBillTest` 25 / `LedgerRepositoryCategoryTest` 19 / `LedgerRepositoryIngestTest` 17 /
-`NotificationParserTest` 18 / `NotificationScanLogTest` 6 / `AutoRecordSettingsTest` 9 /
-`ReminderPlanTest` 14 / `MoneyInputTest` 5 / `FormatTest` 4 / `EditBillViewModelTest` 7），
+当前 **197 个用例全部通过**（`LedgerRepositoryBillTest` 25 / `LedgerRepositoryCategoryTest` 20 / `NotificationParserTest` 18 /
+`LedgerRepositoryIngestTest` 17 / `TimeRangesTest` 15 / `BillValidatorTest` 15 / `PayPageParserTest` 14 / `ReminderPlanTest` 14 /
+`AutoRecordSettingsTest` 9 / `PayScanLogTest` 8 / `EditBillViewModelTest` 7 / `MigrationTest` 6 / `StatisticsCalculatorTest` 6 /
+`NotificationScanLogTest` 6 / `MoneyInputTest` 5 / `TextInputTest` 5 / `FormatTest` 4 / `HomeViewModelTest` 3），
 全部在 JVM 上运行，无需模拟器。
 
 ```bash
@@ -568,21 +572,25 @@ sealed class UconomyException(message: String) : Exception(message) {
 | `BillValidatorTest`            | 金额四舍五入与合法性、时间、备注长度、source/status 取值、分类与状态一致性、通知必须带 key、add/update 的 id 规则 |
 | `StatisticsCalculatorTest`     | 按日/周/月分桶、空桶补 0、桶起点早于 `range.start`、跨年、四舍五入、区间外数据忽略                                |
 | `LedgerRepositoryBillTest`     | 增删改查、`externalKey` 去重、方向匹配、排序与左闭右开、归类幂等、`summary`/`categoryAmount`/`trend`              |
-| `LedgerRepositoryCategoryTest` | 预设分类播种、名称校验、重名与保留名、定向隔离、改名同步账单、删除退回待归类、Flow 自动推送                       |
-| `LedgerRepositoryIngestTest`   | 解析成功建 `pending` 账单、重复通知只建一次、10 分钟窗口、`needs_manual`/`ignored` 分支、补录关联、事件清理          |
-| `NotificationParserTest`       | 聊天消息不相关、微信/支付宝文案、标题里的金额、余额/额度干扰项、方向判定、退款类忽略                              |
-| `NotificationScanLogTest`      | 通知自检：判定结果映射、最多 10 条、正文截断                                                                      |
-| `AutoRecordSettingsTest`       | 默认值、写入后立即可读、跨实例持久化、时间越界拒绝、监听对象开关、`lastRemindDate` 不污染配置                      |
-| `ReminderPlanTest`             | 今天已过点则排到明天、严格大于当前毫秒、跨天/跨月、夏令时跳变、当日去重键、本地日期格式                            |
-| `MoneyInputTest`               | 金额输入过滤：只留数字与首个小数点、小数最多两位、整数最多九位、允许 `.` 开头/结尾、纯符号归一化为空串            |
-| `FormatTest`                   | 金额千分位与两位小数、负数符号位置、收支正负号、图表金额「万」缩写                                                |
+| `LedgerRepositoryCategoryTest` | 预设分类播种、名称校验（含 emoji 按码点计长）、重名与保留名、定向隔离、预设分类改名/换图标/删除、改名同步账单、删除退回待归类、Flow 自动推送 |
+| `LedgerRepositoryIngestTest`   | 解析成功建 `pending` 账单、重复通知只建一次、10 分钟窗口、`needs_manual`/`ignored` 分支、补录关联、事件清理、`notification_events` 与账单同事务 |
+| `NotificationParserTest`       | 聊天消息不相关、微信/支付宝文案、标题里的金额、余额/额度干扰项、方向判定、退款类忽略、多币种与千分位 |
+| `PayPageParserTest`            | 支付成功页/收款页识别、只有「完成」按钮也能识别、余额不作金额、聊天整句与缺特征不识别、页面指纹稳定 |
+| `AutoRecordSettingsTest`       | 默认值、写入后立即可读、跨实例持久化、时间越界拒绝、监听对象开关、`lastRemindDate` 不污染配置 |
+| `ReminderPlanTest`             | 今天已过点则排到明天、严格大于当前毫秒、跨天/跨月、夏令时跳变、当日去重键、本地日期格式 |
+| `MigrationTest`                | 用真实 v1 结构建库后交给 Room 打开：v1→v3 与 v2→v3 的结构校验、预设改名同步账单、预设图标回填、历史 schema 快照未被改写 |
 | `EditBillViewModelTest`        | 编辑页预填、保存保留 `source`/`externalKey`/`appSource`、切换方向清空并换分类、二次确认后才删除、账单不存在或待归类时不可编辑 |
+| `MoneyInputTest`               | 金额输入过滤：只留数字与首个小数点、小数最多两位、整数最多九位、允许 `.` 开头/结尾、纯符号归一化为空串 |
+| `TextInputTest`                | 按 Unicode 码点截断/计长：emoji 与变体选择符只占 1 个字，中文与英文混排不越界 |
+| `FormatTest`                   | 金额千分位与两位小数、负数符号位置、收支正负号、图表金额「万」缩写 |
+| `HomeViewModelTest`            | 删除账单后列表与今日/本月统计同步刷新、取消删除不误删、点击条目弹出「编辑 / 删除」菜单并回传账单 id |
 
 测试策略：
 
 - **纯逻辑**（`BillValidator`、`StatisticsCalculator`、`TimeRanges`）用普通 JUnit，不需要 Android 环境，毫秒级完成；
 - **Room 相关**用 **Robolectric + 内存数据库**（`UconomyDatabase.buildInMemory`），在 JVM 上真跑 SQLite，不需要模拟器，也不需要 `connectedAndroidTest`；
 - 每个用例独立建库、用完即关，互不污染；
+- **迁移测试**走另一条路：先用真实 v1 建表语句建一个文件库（`user_version = 1`），再让 Room 用正式配置打开。Room 在执行完 `Migration` 后会调用 `onValidateSchema`，结构对不上就抛 `Migration didn't properly handle`——所以它验证的就是「真机升级会不会崩」，而不是照着改过的 JSON 判卷；
 - 时区固定为 `Asia/Shanghai`，避免"换台机器就挂"。
 
 ---
@@ -598,12 +606,13 @@ sealed class UconomyException(message: String) : Exception(message) {
 ```kotlin
 val MIGRATION_3_4 = object : Migration(3, 4) {
     override fun migrate(db: SupportSQLiteDatabase) {
-        db.execSQL("ALTER TABLE bills ADD COLUMN account TEXT NOT NULL DEFAULT ''")
+        ensureColumn(db, "bills", "account", "`account` TEXT NOT NULL DEFAULT ''")
     }
 }
 ```
 
-4. 在 `build()` 里 `.addMigrations(MIGRATION_3_4)`，并把新的 schema JSON 提交。
+4. 在 `build()` 里 `.addMigrations(MIGRATION_3_4)`，并把新导出的 schema JSON（如 `4.json`）提交——**不要动旧版本的 JSON**；
+5. 在 `MigrationTest` 里加一条「从旧版本建库 → Room 打开」的用例，确认升级不崩。
 
 ### 10.2 新增统计函数
 
@@ -721,15 +730,15 @@ A：监听服务的组件一直留在系统里，开关关闭时 `AutoRecordConf
 
 | 页面     | 路由                   | 关键交互                                                                                                                         |
 | -------- | ---------------------- | -------------------------------------------------------------------------------------------------------------------------------- |
-| 首页     | `home`                 | 今日/本月收、支、结余卡片（上半今日、下半本月）、本月分类饼图（标题行右侧显示本月结余）、近 7 天支出趋势、全部/收入/支出筛选、按时间/金额排序、最近 20 条账单 |
-| 账单     | `bills`                | 月份切换与月度汇总、列表/日历双视图、日历支出圆点、点选日期筛选、列表按天分组并显示当日收支小计                                  |
+| 首页     | `home`                 | 顶栏右上角 ＋ 进入新增记账（无悬浮按钮）、今日/本月收、支、结余卡片（上半今日、下半本月）、本月分类饼图（标题行右侧显示本月结余）、近 7 天支出趋势、全部/收入/支出筛选、按时间/金额排序、最近 20 条账单；点击账单弹出「编辑 / 删除」菜单 |
+| 账单     | `bills`                | 顶栏右上角 ＋ 进入新增记账；月份切换与月度汇总、列表/日历双视图、日历支出圆点、点选日期筛选、列表按天分组并显示当日收支小计；点击账单弹出「编辑 / 删除」菜单 |
 | 待归类   | `pending`              | 列出 `pending` 账单（时间/金额/来源应用），点「去分类」进归类页；归类成功后可撤销（`revertToPending`）；右上角「无法识别」进事件页 |
 | 归类     | `classify?billId=`     | 按方向给出候选分类、可改金额，确定后 `confirmBill(id, category, amount)`；取消返回，不改数据 |
 | 无法识别 | `unrecognized`         | 列出 `needs_manual` 事件；「补录」带原文/时间跳新增记账页，保存后 `linkEventToBill`；「忽略」需二次确认（`ignoreEvent`） |
 | 新增记账 | `add_bill?note=&time=&eventId=` | 支出/收入切换、分类网格（含「新增分类」）、自定义分类回填、金额输入过滤、系统日期+时间选择、备注单行 ≤200 字；可带参预填（补录流程用） |
-| 编辑记账 | `edit_bill?billId=`     | 从账单页列表/日历或首页「最近账单」点击条目进入：支出/收入切换（切换清空分类）、分类网格、金额、时间、备注；左下角「删除」二次确认、右下角「确定」；保存/删除后返回，列表由 Flow 自动刷新 |
-| 分类管理 | `categories?isIncome=` | 支出/收入页签、预设分类标「预设分类」且只读、自定义分类标「自定义分类」可改名/换图标/删除；删除提示「账单将变为未归类」          |
-| 设置     | `settings`             | 自动记账分组（总开关、通知使用权状态与跳转、通知自检、每日提醒开关与时间、监听微信/支付宝）、分类管理、统计页入口 |
+| 编辑记账 | `edit_bill?billId=`     | 从账单页列表/日历或首页「最近账单」点击条目进入（先弹「编辑 / 删除」菜单）：支出/收入切换（切换清空分类）、分类网格、金额、时间、备注；左下角「删除」二次确认、右下角「确定」；保存/删除后返回，列表由 Flow 自动刷新 |
+| 分类管理 | `categories?isIncome=` | 支出/收入页签、预设分类标「预设分类 · 可编辑」、自定义分类标「自定义分类」，两类都可改名/换图标/删除；删除提示「账单将变为未归类」 |
+| 设置     | `settings`             | 自动记账分组（总开关、通知使用权状态与跳转、前台支付识别（读屏）状态与跳转、每日提醒开关与时间、监听微信/支付宝）、分类管理、统计页入口 |
 | 统计     | `stats`                | 占位页面（下一阶段接入 `categoryAmount` / `trend`）                                                                              |
 
 约定：
@@ -741,6 +750,8 @@ A：监听服务的组件一直留在系统里，开关关闭时 `AutoRecordConf
 - 账单页与首页的条目都可点击进入「编辑记账」；编辑保存走 `update`，只覆盖分类/金额/时间/方向/备注，通知来源的 `source`/`externalKey`/`appSource` 原样保留（丢了 `externalKey` 会因校验失败而无法保存）；
 - 金额只做展示格式化（`ui/common/Format.kt`），统计口径仍由 Repository 统一；
 - 一次性提示用 Snackbar（页面级）或对话框内联错误（分类表单），状态保留在 ViewModel；
+- 统计卡片不缓存 `summary`/`categoryAmount`/`trend` 的结果：它们挂在当期账单 `Flow` 的 `collect` 里重算，新增/编辑/删除/改名后自动刷新；
+- 账单的编辑与删除统一从列表点击触发：先弹出「编辑 / 删除」菜单，删除再走一次确认框，避免误触；
 - 单 Activity + Compose，屏幕方向固定为竖屏。
 
 ---

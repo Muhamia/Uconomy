@@ -39,15 +39,26 @@ data class HomeUiState(
     val filter: BillFilter = BillFilter.ALL,
     val sort: BillSort = BillSort.TIME,
     val categoryEmoji: Map<String, String> = emptyMap(),
+    /** 点击某条账单后弹出的操作菜单目标；null 表示菜单未打开。 */
+    val actionTarget: Bill? = null,
+    /** 等待二次确认删除的账单；null 表示确认框未打开。 */
+    val deleteTarget: Bill? = null,
+    val infoMessage: String? = null,
     val isLoading: Boolean = true,
     val errorMessage: String? = null,
 )
 
 sealed interface HomeEvent {
     data object AddClicked : HomeEvent
-    data class BillClicked(val billId: Long) : HomeEvent
     data class FilterChanged(val filter: BillFilter) : HomeEvent
     data class SortChanged(val sort: BillSort) : HomeEvent
+    data class BillClicked(val bill: Bill) : HomeEvent
+    data object ActionDismissed : HomeEvent
+    data object EditClicked : HomeEvent
+    data object DeleteClicked : HomeEvent
+    data object DeleteDismissed : HomeEvent
+    data object DeleteConfirmed : HomeEvent
+    data object InfoShown : HomeEvent
     data object ErrorShown : HomeEvent
 }
 
@@ -94,7 +105,6 @@ class HomeViewModel(private val repository: LedgerRepository) : ViewModel() {
     fun onEvent(event: HomeEvent) {
         when (event) {
             HomeEvent.AddClicked -> _effects.trySend(HomeEffect.NavigateToAddBill)
-            is HomeEvent.BillClicked -> _effects.trySend(HomeEffect.NavigateToEditBill(event.billId))
             HomeEvent.ErrorShown -> _uiState.update { it.copy(errorMessage = null) }
             is HomeEvent.FilterChanged -> _uiState.update { state ->
                 state.copy(
@@ -108,6 +118,46 @@ class HomeViewModel(private val repository: LedgerRepository) : ViewModel() {
                     sort = event.sort,
                     bills = displayed(monthBills, state.filter, event.sort),
                 )
+            }
+
+            is HomeEvent.BillClicked -> _uiState.update { it.copy(actionTarget = event.bill) }
+            HomeEvent.ActionDismissed -> _uiState.update { it.copy(actionTarget = null) }
+            HomeEvent.EditClicked -> {
+                val bill = _uiState.value.actionTarget ?: return
+                _uiState.update { it.copy(actionTarget = null) }
+                _effects.trySend(HomeEffect.NavigateToEditBill(bill.id))
+            }
+
+            HomeEvent.DeleteClicked -> _uiState.update {
+                it.copy(actionTarget = null, deleteTarget = it.actionTarget)
+            }
+
+            HomeEvent.DeleteDismissed -> _uiState.update {
+                it.copy(deleteTarget = null, errorMessage = null)
+            }
+
+            HomeEvent.DeleteConfirmed -> deleteBill()
+            HomeEvent.InfoShown -> _uiState.update { it.copy(infoMessage = null) }
+        }
+    }
+
+    /**
+     * 删除后不需要手动重算统计：账单 Flow 会再发一次，[refresh] 顺带把今日/本月/饼图/折线图一起更新。
+     */
+    private fun deleteBill() {
+        val target = _uiState.value.deleteTarget ?: return
+        viewModelScope.launch {
+            try {
+                repository.delete(target.id)
+                _uiState.update {
+                    it.copy(deleteTarget = null, infoMessage = "已删除「${target.category.ifBlank { "未归类" }}」账单")
+                }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                _uiState.update {
+                    it.copy(deleteTarget = null, errorMessage = error.message ?: "删除账单失败")
+                }
             }
         }
     }
