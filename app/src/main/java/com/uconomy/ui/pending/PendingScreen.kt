@@ -1,5 +1,7 @@
 package com.uconomy.ui.pending
 
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
@@ -9,6 +11,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Menu
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
@@ -25,12 +28,16 @@ import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
+import com.uconomy.data.model.Bill
 import com.uconomy.data.repository.LedgerRepository
 import com.uconomy.ui.common.BillRow
 
@@ -78,6 +85,9 @@ fun PendingScreen(
     onNavigateToUnrecognized: () -> Unit,
 ) {
     val snackbarHostState = remember { SnackbarHostState() }
+    // 待删除的条目：误读取的通知只能整条丢弃且不可恢复，所以和编辑页一样先弹二次确认。
+    // 用本地状态而不是 UiState，是因为它只在本次会话里有效（参照「无法识别」页的忽略确认）。
+    var pendingDelete by remember { mutableStateOf<Bill?>(null) }
 
     // 归类成功后提供撤销：分类是批量操作里最容易被误点的一步，
     // 且重做一次要重新进页面选分类，成本高于一个 Snackbar 按钮。
@@ -143,9 +153,22 @@ fun PendingScreen(
                     emoji = null,
                     onClick = { onNavigateToClassify(bill.id) },
                     trailing = {
-                        Spacer(Modifier.width(4.dp))
-                        TextButton(onClick = { onNavigateToClassify(bill.id) }) {
-                            Text("去分类")
+                        // 两个按钮并排会挤占文字列，所以收窄横向内边距；「删除」用错误色，
+                        // 与「去分类」形成明确的主次关系（误读取时才用）。
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Spacer(Modifier.width(4.dp))
+                            TextButton(
+                                onClick = { pendingDelete = bill },
+                                contentPadding = compactButtonPadding,
+                            ) {
+                                Text("删除", color = MaterialTheme.colorScheme.error)
+                            }
+                            TextButton(
+                                onClick = { onNavigateToClassify(bill.id) },
+                                contentPadding = compactButtonPadding,
+                            ) {
+                                Text("去分类")
+                            }
                         }
                     },
                 )
@@ -165,4 +188,31 @@ fun PendingScreen(
             }
         }
     }
+
+    val deleting = pendingDelete
+    if (deleting != null) {
+        // 复用编辑页的删除确认样式：错误色确认按钮 + 「不可恢复」说明。
+        // 待归类条目还没进统计，所以只需说明它不会出现在账单里。
+        AlertDialog(
+            onDismissRequest = { pendingDelete = null },
+            title = { Text("删除这条待归类记录？") },
+            text = { Text("删除后不可恢复，这笔记录不会再出现在待归类与账单里。") },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        pendingDelete = null
+                        onEvent(PendingEvent.DeleteRequested(deleting.id))
+                    },
+                ) {
+                    Text("删除", color = MaterialTheme.colorScheme.error)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { pendingDelete = null }) { Text("取消") }
+            },
+        )
+    }
 }
+
+/** 列表行内两个文字按钮的紧凑内边距：默认 24dp 会让右侧操作区挤掉备注与分类名。 */
+private val compactButtonPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp)

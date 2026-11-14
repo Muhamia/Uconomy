@@ -29,19 +29,23 @@ sealed interface PendingEvent {
     data class Classified(val billId: Long, val categoryName: String) : PendingEvent
     data object ClassifiedShown : PendingEvent
     data class UndoRequested(val billId: Long) : PendingEvent
+
+    /** 误读取（余额、优惠前金额被当成交易）只能整条丢弃；确认对话框在页面层，这里只执行写入。 */
+    data class DeleteRequested(val billId: Long) : PendingEvent
     data object InfoShown : PendingEvent
     data object ErrorShown : PendingEvent
 }
 
 /**
- * 待归类页：只负责列表与撤销。
+ * 待归类页：只负责列表、撤销与删除。
  *
  * 归类交互被拆到独立的分类页（[com.uconomy.ui.classify.ClassifyScreen]），
  * 因此这里不再持有分类候选与弹窗状态——两个来源（列表点击、分类页返回）都只是“结果回传”。
  *
- * 撤销与归类是两条独立的写路径：
+ * 撤销、删除与归类是三条独立的写路径：
  * - 归类在分类页内完成（`confirmBill` 同时改金额与分类）；
- * - 撤销在这里完成（`revertToPending`），因为用户点 Snackbar 时分类页已经出栈。
+ * - 撤销在这里完成（`revertToPending`），因为用户点 Snackbar 时分类页已经出栈；
+ * - 删除也在这里完成（`delete`），用于丢弃误读取的通知条目，确认对话框由页面负责。
  */
 class PendingViewModel(private val repository: LedgerRepository) : ViewModel() {
 
@@ -67,6 +71,7 @@ class PendingViewModel(private val repository: LedgerRepository) : ViewModel() {
             PendingEvent.ErrorShown -> _uiState.update { it.copy(errorMessage = null) }
 
             is PendingEvent.UndoRequested -> undo(event.billId)
+            is PendingEvent.DeleteRequested -> delete(event.billId)
         }
     }
 
@@ -79,6 +84,25 @@ class PendingViewModel(private val repository: LedgerRepository) : ViewModel() {
                 throw cancelled
             } catch (error: Exception) {
                 _uiState.update { it.copy(errorMessage = error.message ?: "撤销失败") }
+            }
+        }
+    }
+
+    /**
+     * 删除一条待归类账单（误读取时使用）。
+     *
+     * 只删账单、不动 `notification_events`：该事件仍带着原来的 `billId`，
+     * 同一条通知被系统再次推送时依旧走 `Duplicate` 分支，不会把误读取的条目重新生成出来。
+     */
+    private fun delete(billId: Long) {
+        viewModelScope.launch {
+            try {
+                repository.delete(billId)
+                _uiState.update { it.copy(infoMessage = "已删除") }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                _uiState.update { it.copy(errorMessage = error.message ?: "删除失败") }
             }
         }
     }

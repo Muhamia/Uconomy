@@ -243,7 +243,7 @@ app/src/main/java/com/uconomy/
     ├── navigation/UconomyApp.kt     # 抽屉 + NavHost，集中管理全部路由
     ├── home/                        # 首页：今日/本月汇总、本月分类饼图、7 日趋势、最近账单（筛选/排序）
     ├── bills/                       # 账单：按月切换，列表 / 日历双视图
-    ├── pending/                     # 待归类：列出待归类账单，跳「去分类」，支持撤销
+    ├── pending/                     # 待归类：列出待归类账单，跳「去分类」，支持删除与撤销
     ├── classify/                    # 归类页：选分类 + 可改金额 → confirmBill
     ├── unrecognized/                # 无法识别：补录 / 忽略（无金额的通知事件）
     ├── addbill/                     # 新增记账：收支切换、分类、金额、时间、备注（支持带参预填）
@@ -272,7 +272,8 @@ app/src/test/java/com/uconomy/
 │   ├── TextInputTest.kt                 # 按 Unicode 码点截断/计长
 │   └── FormatTest.kt                    # 金额格式化
 ├── ui/editbill/EditBillViewModelTest.kt
-└── ui/home/HomeViewModelTest.kt
+├── ui/home/HomeViewModelTest.kt
+└── ui/pending/PendingViewModelTest.kt
 
 app/src/main/AndroidManifest.xml      # Application、MainActivity（竖屏）、监听服务、两个 receiver
 app/schemas/                          # Room 导出的 schema 契约快照（当前 3.json），随版本一起提交
@@ -562,10 +563,11 @@ sealed class UconomyException(message: String) : Exception(message) {
 
 ## 9. 测试
 
-当前 **174 个用例全部通过**（`LedgerRepositoryBillTest` 25 / `LedgerRepositoryCategoryTest` 20 / `NotificationParserTest` 18 /
+当前 **176 个用例全部通过**（`LedgerRepositoryBillTest` 25 / `LedgerRepositoryCategoryTest` 20 / `NotificationParserTest` 18 /
 `LedgerRepositoryIngestTest` 17 / `TimeRangesTest` 15 / `BillValidatorTest` 15 / `ReminderPlanTest` 14 /
 `AutoRecordSettingsTest` 9 / `EditBillViewModelTest` 7 / `MigrationTest` 6 / `StatisticsCalculatorTest` 6 /
-`NotificationScanLogTest` 6 / `MoneyInputTest` 5 / `TextInputTest` 5 / `FormatTest` 4 / `HomeViewModelTest` 2），
+`NotificationScanLogTest` 6 / `MoneyInputTest` 5 / `TextInputTest` 5 / `FormatTest` 4 / `HomeViewModelTest` 2 /
+`PendingViewModelTest` 2），
 全部在 JVM 上运行，无需模拟器。
 
 ```bash
@@ -591,6 +593,7 @@ sealed class UconomyException(message: String) : Exception(message) {
 | `TextInputTest`                | 按 Unicode 码点截断/计长：emoji 与变体选择符只占 1 个字，中文与英文混排不越界 |
 | `FormatTest`                   | 金额千分位与两位小数、负数符号位置、收支正负号、图表金额「万」缩写 |
 | `HomeViewModelTest`            | 删除账单后列表与今日/本月统计同步刷新、点击条目直接发出带账单 id 的编辑跳转 |
+| `PendingViewModelTest`         | 删除只移除目标待归类条目并给出「已删除」提示、重复删除只写错误提示且列表不复现 |
 
 测试策略：
 
@@ -739,7 +742,7 @@ A：监听服务的组件一直留在系统里，开关关闭时 `AutoRecordConf
 | -------- | ---------------------- | -------------------------------------------------------------------------------------------------------------------------------- |
 | 首页     | `home`                 | 顶栏右上角 ＋ 进入新增记账（无悬浮按钮）、今日/本月收、支、结余卡片（上半今日、下半本月）、本月分类饼图（标题行右侧显示本月结余）、近 7 天支出趋势、全部/收入/支出筛选、按时间/金额排序、本月最近 20 条账单；点击账单直接进入编辑页 |
 | 账单     | `bills`                | 顶栏右上角 ＋ 进入新增记账；月份切换与月度汇总、列表/日历双视图、日历支出圆点、点选日期筛选、列表按天分组并显示当日收支小计；点击账单直接进入编辑页 |
-| 待归类   | `pending`              | 列出 `pending` 账单（🕓「未归类」、备注/时间、金额、通知来源应用），点「去分类」进归类页；归类成功后弹带「撤销」的 Snackbar（`revertToPending`）；右上角「无法识别」进事件页 |
+| 待归类   | `pending`              | 列出 `pending` 账单（🕓「未归类」、备注/时间、金额、通知来源应用），点「去分类」进归类页；每行右侧「删除」（红色）二次确认后 `delete(id)`，用于丢弃误读取的条目；归类成功后弹带「撤销」的 Snackbar（`revertToPending`）；右上角「无法识别」进事件页 |
 | 归类     | `classify?billId=`     | 按方向给出候选分类、可改金额，确定后 `confirmBill(id, category, amount)`；取消返回，不改数据 |
 | 无法识别 | `unrecognized`         | 列出 `needs_manual` 事件；「补录」带原文/时间跳新增记账页，保存后 `linkEventToBill`；「忽略」需二次确认（`ignoreEvent`） |
 | 新增记账 | `add_bill?note=&time=&eventId=` | 支出/收入切换、分类网格（含「＋自定义」）、自定义分类回填、金额输入过滤、系统日期+时间选择、备注单行 ≤200 字；可带参预填（补录流程用） |
@@ -759,6 +762,7 @@ A：监听服务的组件一直留在系统里，开关关闭时 `AutoRecordConf
 - 一次性提示用 Snackbar（页面级）或对话框内联错误（分类表单），状态保留在 ViewModel；
 - 统计卡片不缓存 `summary`/`categoryAmount`/`trend` 的结果：它们挂在当期账单 `Flow` 的 `collect` 里重算，新增/编辑/删除/改名后自动刷新；
 - 账单的编辑与删除统一在编辑页完成：账单页/首页点击条目直接进入编辑页，删除只在编辑页左下角发起并二次确认，避免误触；
+- 例外是「待归类」条目：它还没进统计、也没有可编辑的内容，误读取时直接在待归类页删掉更省事，所以每行有红色「删除」+ 二次确认（`PendingEvent.DeleteRequested` → `delete(id)`），删除后只留一条「已删除」Snackbar；对应的 `notification_events` 记录不清理，同一条通知再次推送仍按已处理去重，不会复活成新条目；
 - 单 Activity + Compose，屏幕方向固定为竖屏；
 - 输入类页面（新增记账 / 编辑记账 / 归类）的键盘避让统一由 `Scaffold(contentWindowInsets = WindowInsets.safeDrawing)` 处理：`safeDrawing` 已包含 IME，Scaffold 会把它算进内容区底部内边距，页面里**不要**再叠 `imePadding()`（会重复计算键盘高度）；`MainActivity` 在 Manifest 中声明 `windowSoftInputMode="adjustResize"`，防止系统退化成 `adjustPan` 把整页上推，导致备注输入时页面过度上滑、键盘上方留出大片空白。
 
@@ -852,6 +856,11 @@ bills(pending) → 待归类页 / 抽屉角标 / 每日提醒计数
         │  写入 nav 结果 → Snackbar「已归类到 X」+ 撤销
         ▼
 repository.revertToPending(id)   ← 点撤销
+
+待归类页 ──点「删除」（红色）──▶ AlertDialog「删除这条待归类记录？」
+        │                                   │ 取消 → 什么都不做
+        ▼                                   ▼ 确认
+   PendingEvent.DeleteRequested(id) ──▶ repository.delete(id) ──▶ Snackbar「已删除」
 ```
 
 | 函数 | 位置 / 作用 |
@@ -862,6 +871,8 @@ repository.revertToPending(id)   ← 点撤销
 | `LedgerRepository.confirmBill(id, category, amount)` | `amount` 为 null 沿用原值；只对 `pending` 生效（幂等） |
 | `PendingEvent.Classified` | 接收导航结果，弹带「撤销」的 Snackbar；`PendingEvent.UndoRequested` 转调 `revertToPending` |
 | `LedgerRepository.revertToPending(id)` | 撤销：清空分类、状态退回 `pending` |
+| `PendingEvent.DeleteRequested` | 丢弃误读取的待归类条目：页面先弹二次确认（复用编辑页的删除确认样式），确认后转调 `delete`，成功写 `infoMessage = "已删除"` |
+| `LedgerRepository.delete(id)` | 删除账单本身；`notification_events` 不动，同一通知再次推送仍走 `Duplicate`，不会重新生成条目 |
 | `UconomyApp` 中的 `CLASSIFIED_BILL_ID_KEY` / `CLASSIFIED_CATEGORY_KEY` | 分类页 → 待归类页的返回结果 key |
 
 ### 13.4 工作流 C：无法识别 → 补录 / 忽略
