@@ -42,10 +42,8 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.uconomy.data.model.Summary
 import com.uconomy.data.repository.LedgerRepository
-import com.uconomy.ui.common.BillActionDialog
 import com.uconomy.ui.common.BillRow
 import com.uconomy.ui.common.CategoryPieChart
-import com.uconomy.ui.common.DeleteBillDialog
 import com.uconomy.ui.common.TrendLineChart
 import com.uconomy.ui.common.formatAmount
 
@@ -83,11 +81,6 @@ fun HomeScreen(
     onMenuClick: () -> Unit,
 ) {
     val snackbarHostState = remember { SnackbarHostState() }
-    LaunchedEffect(state.infoMessage) {
-        val message = state.infoMessage ?: return@LaunchedEffect
-        snackbarHostState.showSnackbar(message)
-        onEvent(HomeEvent.InfoShown)
-    }
     LaunchedEffect(state.errorMessage) {
         val message = state.errorMessage ?: return@LaunchedEffect
         snackbarHostState.showSnackbar(message)
@@ -210,7 +203,7 @@ fun HomeScreen(
                     BillRow(
                         bill = bill,
                         emoji = state.categoryEmoji[bill.category],
-                        onClick = { onEvent(HomeEvent.BillClicked(bill)) },
+                        onClick = { onEvent(HomeEvent.BillClicked(bill.id)) },
                     )
                 }
                 if (state.bills.isEmpty()) {
@@ -229,18 +222,6 @@ fun HomeScreen(
             }
         }
     }
-
-    BillActionDialog(
-        bill = state.actionTarget,
-        onEdit = { onEvent(HomeEvent.EditClicked) },
-        onDelete = { onEvent(HomeEvent.DeleteClicked) },
-        onDismiss = { onEvent(HomeEvent.ActionDismissed) },
-    )
-    DeleteBillDialog(
-        bill = state.deleteTarget,
-        onConfirm = { onEvent(HomeEvent.DeleteConfirmed) },
-        onDismiss = { onEvent(HomeEvent.DeleteDismissed) },
-    )
 }
 
 /**

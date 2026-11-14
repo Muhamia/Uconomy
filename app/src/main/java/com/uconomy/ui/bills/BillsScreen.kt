@@ -45,13 +45,10 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
-import com.uconomy.data.model.Bill
 import com.uconomy.data.model.Summary
 import com.uconomy.data.repository.LedgerRepository
-import com.uconomy.ui.common.BillActionDialog
 import com.uconomy.ui.common.BillRow
 import com.uconomy.ui.common.DaySectionHeader
-import com.uconomy.ui.common.DeleteBillDialog
 import com.uconomy.ui.common.formatAmount
 import com.uconomy.ui.common.formatMonthTitle
 import com.uconomy.ui.common.startOfDay
@@ -93,11 +90,6 @@ fun BillsScreen(
     onMenuClick: () -> Unit,
 ) {
     val snackbarHostState = remember { SnackbarHostState() }
-    LaunchedEffect(state.infoMessage) {
-        val message = state.infoMessage ?: return@LaunchedEffect
-        snackbarHostState.showSnackbar(message)
-        onEvent(BillsEvent.InfoShown)
-    }
     LaunchedEffect(state.errorMessage) {
         val message = state.errorMessage ?: return@LaunchedEffect
         snackbarHostState.showSnackbar(message)
@@ -184,7 +176,7 @@ fun BillsScreen(
                             BillRow(
                                 bill = bill,
                                 emoji = state.categoryEmoji[bill.category],
-                                onClick = { onEvent(BillsEvent.BillClicked(bill)) },
+                                onClick = { onEvent(BillsEvent.BillClicked(bill.id)) },
                             )
                         }
                     }
@@ -193,7 +185,7 @@ fun BillsScreen(
                         BillRow(
                             bill = bill,
                             emoji = state.categoryEmoji[bill.category],
-                            onClick = { onEvent(BillsEvent.BillClicked(bill)) },
+                            onClick = { onEvent(BillsEvent.BillClicked(bill.id)) },
                         )
                     }
                 }
@@ -219,18 +211,6 @@ fun BillsScreen(
             }
         }
     }
-
-    BillActionDialog(
-        bill = state.actionTarget,
-        onEdit = { onEvent(BillsEvent.EditClicked) },
-        onDelete = { onEvent(BillsEvent.DeleteClicked) },
-        onDismiss = { onEvent(BillsEvent.ActionDismissed) },
-    )
-    DeleteBillDialog(
-        bill = state.deleteTarget,
-        onConfirm = { onEvent(BillsEvent.DeleteConfirmed) },
-        onDismiss = { onEvent(BillsEvent.DeleteDismissed) },
-    )
 }
 
 @Composable

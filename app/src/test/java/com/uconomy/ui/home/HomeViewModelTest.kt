@@ -15,8 +15,6 @@ import kotlinx.coroutines.test.setMain
 import kotlinx.coroutines.withTimeout
 import org.junit.After
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertNotNull
-import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -30,7 +28,7 @@ import java.time.ZoneId
  *
  * 重点覆盖两个曾经的线上问题：
  * 1. 统计卡片（今日/本月/饼图/折线图）挂在账单 `Flow` 上，账单变化后必须自动重算；
- * 2. 账单条目必须能进入编辑/删除流程，而不是点了没反应。
+ * 2. 点击账单条目必须直接进入编辑页，而不是点了没反应。
  *
  * 用 Robolectric + 内存库真跑 SQLite；`viewModelScope` 依赖的 `Dispatchers.Main` 换成 Unconfined，
  * 断言通过轮询 `uiState` 等待后台查询回填，避免依赖虚拟时间的调度细节。
@@ -64,62 +62,34 @@ class HomeViewModelTest {
     @Test
     fun `删除账单后列表与统计一起刷新`() = runBlocking {
         val now = System.currentTimeMillis()
-        repository.add(bill(amount = 10.0, time = now, category = "餐饮"))
+        val firstId = repository.add(bill(amount = 10.0, time = now, category = "餐饮"))
         repository.add(bill(amount = 20.0, time = now, category = "交通"))
 
         val loaded = await { it.bills.size == 2 && it.month?.expense == 30.0 }
         assertEquals(30.0, loaded.today?.expense ?: 0.0, 0.001)
+        assertEquals(firstId, loaded.bills.first { it.category == "餐饮" }.id)
 
-        val target = loaded.bills.first { it.category == "餐饮" }
-        viewModel.onEvent(HomeEvent.BillClicked(target))
-        assertEquals(target.id, viewModel.uiState.value.actionTarget?.id)
-
-        viewModel.onEvent(HomeEvent.DeleteClicked)
-        assertEquals(target.id, viewModel.uiState.value.deleteTarget?.id)
-        viewModel.onEvent(HomeEvent.DeleteConfirmed)
+        // 删除发生在编辑页（那里有二次确认），首页只依赖 Flow 感知结果。
+        repository.delete(firstId)
 
         // 账单 Flow 重发 → refresh 重算统计：列表、今日/本月汇总必须同时变小，而不是停在旧值。
         val afterDelete = await { it.bills.size == 1 && it.month?.expense == 20.0 }
         assertEquals("交通", afterDelete.bills.single().category)
         assertEquals(20.0, afterDelete.today?.expense ?: 0.0, 0.001)
         assertEquals(20.0, afterDelete.month?.expense ?: 0.0, 0.001)
-        assertEquals("已删除「餐饮」账单", afterDelete.infoMessage)
 
         // 仓库里也确实删掉了，刷新页面不会“复活”。
         assertEquals(listOf(20.0), repository.billsBetween(monthRange(now)).first().map { it.amount })
     }
 
     @Test
-    fun `取消删除时账单保持不变`() = runBlocking {
-        val now = System.currentTimeMillis()
-        repository.add(bill(amount = 15.0, time = now, category = "餐饮"))
-
-        val loaded = await { it.bills.size == 1 }
-        viewModel.onEvent(HomeEvent.BillClicked(loaded.bills.single()))
-        viewModel.onEvent(HomeEvent.DeleteClicked)
-        viewModel.onEvent(HomeEvent.DeleteDismissed)
-
-        assertNull(viewModel.uiState.value.deleteTarget)
-        // 给后台线程留出可能的误删窗口，再确认数据还在。
-        Thread.sleep(200)
-        assertEquals(15.0, viewModel.uiState.value.month?.expense ?: 0.0, 0.001)
-        assertEquals(1, repository.billsBetween(monthRange(now)).first().size)
-    }
-
-    @Test
-    fun `点击编辑发出带账单 id 的跳转`() = runBlocking {
+    fun `点击条目直接发出带账单 id 的编辑跳转`() = runBlocking {
         val now = System.currentTimeMillis()
         val id = repository.add(bill(amount = 12.0, time = now, category = "餐饮"))
 
-        val loaded = await { state -> state.bills.any { it.id == id } }
-        viewModel.onEvent(HomeEvent.BillClicked(loaded.bills.first { it.id == id }))
-
-        val target = viewModel.uiState.value.actionTarget
-        assertNotNull(target)
-        assertEquals(id, target?.id)
-
-        viewModel.onEvent(HomeEvent.EditClicked)
-        assertNull("编辑跳转后应关闭操作菜单", viewModel.uiState.value.actionTarget)
+        await { state -> state.bills.any { it.id == id } }
+        // 列表只传 id，不打开任何操作菜单：点击即进入编辑页。
+        viewModel.onEvent(HomeEvent.BillClicked(id))
 
         val effect = withTimeout(5_000) { viewModel.effects.first() }
         assertTrue("期望 NavigateToEditBill，实际 $effect", effect is HomeEffect.NavigateToEditBill)

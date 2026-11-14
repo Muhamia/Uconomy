@@ -239,7 +239,7 @@ app/src/main/java/com/uconomy/
 │   └── BootReceiver.kt             # 开机/更新/改时间/改时区后重排
 └── ui/                              # Compose 前端（每页 = Screen + ViewModel + Route）
     ├── theme/                       # Material 3 配色与主题
-    ├── common/                      # 格式化、MoneyInput、TextInput、BillRow、DaySectionHeader、分类选择器、饼图/折线图、日期时间选择、账单操作弹窗
+    ├── common/                      # 格式化、MoneyInput、TextInput、BillRow、DaySectionHeader、分类选择器、饼图/折线图、日期时间选择
     ├── navigation/UconomyApp.kt     # 抽屉 + NavHost，集中管理全部路由
     ├── home/                        # 首页：今日/本月汇总、本月分类饼图、7 日趋势、最近账单（筛选/排序）
     ├── bills/                       # 账单：按月切换，列表 / 日历双视图
@@ -562,10 +562,10 @@ sealed class UconomyException(message: String) : Exception(message) {
 
 ## 9. 测试
 
-当前 **175 个用例全部通过**（`LedgerRepositoryBillTest` 25 / `LedgerRepositoryCategoryTest` 20 / `NotificationParserTest` 18 /
+当前 **174 个用例全部通过**（`LedgerRepositoryBillTest` 25 / `LedgerRepositoryCategoryTest` 20 / `NotificationParserTest` 18 /
 `LedgerRepositoryIngestTest` 17 / `TimeRangesTest` 15 / `BillValidatorTest` 15 / `ReminderPlanTest` 14 /
 `AutoRecordSettingsTest` 9 / `EditBillViewModelTest` 7 / `MigrationTest` 6 / `StatisticsCalculatorTest` 6 /
-`NotificationScanLogTest` 6 / `MoneyInputTest` 5 / `TextInputTest` 5 / `FormatTest` 4 / `HomeViewModelTest` 3），
+`NotificationScanLogTest` 6 / `MoneyInputTest` 5 / `TextInputTest` 5 / `FormatTest` 4 / `HomeViewModelTest` 2），
 全部在 JVM 上运行，无需模拟器。
 
 ```bash
@@ -590,7 +590,7 @@ sealed class UconomyException(message: String) : Exception(message) {
 | `MoneyInputTest`               | 金额输入过滤：只留数字与首个小数点、小数最多两位、整数最多九位、允许 `.` 开头/结尾、纯符号归一化为空串 |
 | `TextInputTest`                | 按 Unicode 码点截断/计长：emoji 与变体选择符只占 1 个字，中文与英文混排不越界 |
 | `FormatTest`                   | 金额千分位与两位小数、负数符号位置、收支正负号、图表金额「万」缩写 |
-| `HomeViewModelTest`            | 删除账单后列表与今日/本月统计同步刷新、取消删除不误删、点击条目弹出「编辑 / 删除」菜单并回传账单 id |
+| `HomeViewModelTest`            | 删除账单后列表与今日/本月统计同步刷新、点击条目直接发出带账单 id 的编辑跳转 |
 
 测试策略：
 
@@ -737,13 +737,13 @@ A：监听服务的组件一直留在系统里，开关关闭时 `AutoRecordConf
 
 | 页面     | 路由                   | 关键交互                                                                                                                         |
 | -------- | ---------------------- | -------------------------------------------------------------------------------------------------------------------------------- |
-| 首页     | `home`                 | 顶栏右上角 ＋ 进入新增记账（无悬浮按钮）、今日/本月收、支、结余卡片（上半今日、下半本月）、本月分类饼图（标题行右侧显示本月结余）、近 7 天支出趋势、全部/收入/支出筛选、按时间/金额排序、本月最近 20 条账单；点击账单弹出「编辑 / 删除」菜单 |
-| 账单     | `bills`                | 顶栏右上角 ＋ 进入新增记账；月份切换与月度汇总、列表/日历双视图、日历支出圆点、点选日期筛选、列表按天分组并显示当日收支小计；点击账单弹出「编辑 / 删除」菜单 |
+| 首页     | `home`                 | 顶栏右上角 ＋ 进入新增记账（无悬浮按钮）、今日/本月收、支、结余卡片（上半今日、下半本月）、本月分类饼图（标题行右侧显示本月结余）、近 7 天支出趋势、全部/收入/支出筛选、按时间/金额排序、本月最近 20 条账单；点击账单直接进入编辑页 |
+| 账单     | `bills`                | 顶栏右上角 ＋ 进入新增记账；月份切换与月度汇总、列表/日历双视图、日历支出圆点、点选日期筛选、列表按天分组并显示当日收支小计；点击账单直接进入编辑页 |
 | 待归类   | `pending`              | 列出 `pending` 账单（时间/金额/来源应用），点「去分类」进归类页；归类成功后可撤销（`revertToPending`）；右上角「无法识别」进事件页 |
 | 归类     | `classify?billId=`     | 按方向给出候选分类、可改金额，确定后 `confirmBill(id, category, amount)`；取消返回，不改数据 |
 | 无法识别 | `unrecognized`         | 列出 `needs_manual` 事件；「补录」带原文/时间跳新增记账页，保存后 `linkEventToBill`；「忽略」需二次确认（`ignoreEvent`） |
 | 新增记账 | `add_bill?note=&time=&eventId=` | 支出/收入切换、分类网格（含「新增分类」）、自定义分类回填、金额输入过滤、系统日期+时间选择、备注单行 ≤200 字；可带参预填（补录流程用） |
-| 编辑记账 | `edit_bill?billId=`     | 从账单页列表/日历或首页「最近账单」点击条目进入（先弹「编辑 / 删除」菜单）：支出/收入切换（切换清空分类）、分类网格、金额、时间、备注；左下角「删除」二次确认、右下角「确定」；保存/删除后返回，列表由 Flow 自动刷新 |
+| 编辑记账 | `edit_bill?billId=`     | 从账单页列表/日历或首页「最近账单」点击条目直接进入：支出/收入切换（切换清空分类）、分类网格、金额、时间、备注；左下角「删除」二次确认、右下角「确定」；保存/删除后返回，列表由 Flow 自动刷新 |
 | 分类管理 | `categories?isIncome=` | 支出/收入页签、预设分类标「预设分类 · 可编辑」、自定义分类标「自定义分类」，两类都可改名/换图标/删除；删除提示「账单将变为未归类」 |
 | 设置     | `settings`             | 自动记账分组（总开关、通知使用权状态与跳转、通知自检、每日提醒开关与时间、监听微信/支付宝）、分类管理、统计页入口 |
 | 统计     | `stats`                | 占位页面（下一阶段接入 `categoryAmount` / `trend`）                                                                              |
@@ -758,7 +758,7 @@ A：监听服务的组件一直留在系统里，开关关闭时 `AutoRecordConf
 - 金额只做展示格式化（`ui/common/Format.kt`），统计口径仍由 Repository 统一；
 - 一次性提示用 Snackbar（页面级）或对话框内联错误（分类表单），状态保留在 ViewModel；
 - 统计卡片不缓存 `summary`/`categoryAmount`/`trend` 的结果：它们挂在当期账单 `Flow` 的 `collect` 里重算，新增/编辑/删除/改名后自动刷新；
-- 账单的编辑与删除统一从列表点击触发：先弹出「编辑 / 删除」菜单，删除再走一次确认框，避免误触；
+- 账单的编辑与删除统一在编辑页完成：账单页/首页点击条目直接进入编辑页，删除只在编辑页左下角发起并二次确认，避免误触；
 - 单 Activity + Compose，屏幕方向固定为竖屏；
 - 输入类页面（新增记账 / 编辑记账 / 归类）的键盘避让统一由 `Scaffold(contentWindowInsets = WindowInsets.safeDrawing)` 处理：`safeDrawing` 已包含 IME，Scaffold 会把它算进内容区底部内边距，页面里**不要**再叠 `imePadding()`（会重复计算键盘高度）；`MainActivity` 在 Manifest 中声明 `windowSoftInputMode="adjustResize"`，防止系统退化成 `adjustPan` 把整页上推，导致备注输入时页面过度上滑、键盘上方留出大片空白。
 
