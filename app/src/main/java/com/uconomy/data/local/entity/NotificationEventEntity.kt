@@ -14,8 +14,9 @@ import androidx.room.PrimaryKey
  *   已知可忽略（退款/收益）→ 保留样本供后续补规则。
  *
  * 索引设计：
- * - `notificationKey`（唯一）：`StatusBarNotification.key` 在同一条通知被更新时保持不变，
- *   用它可以做到「更新而非插入」，从源头杜绝重复账单。
+ * - `notificationKey`（唯一）：存的是**去重键** `StatusBarNotification.key|postTime`。
+ *   微信的「微信支付」通知会复用同一条通知逐笔更新，单用 key 会把第二笔交易当成重复推送；
+ *   把发布时间并入键后，同一条通知的更新仍命中同一行，新交易则落到新行。
  * - `(outcome, postedTime)`：待处理列表与今日捕获计数都是「按结果过滤 + 按时间排序」。
  */
 @Entity(
@@ -28,6 +29,7 @@ import androidx.room.PrimaryKey
 data class NotificationEventEntity(
     @PrimaryKey(autoGenerate = true)
     val id: Long = 0,
+    /** 去重键：`StatusBarNotification.key|postTime`（见类注释）。 */
     val notificationKey: String,
     /** wechat / alipay。 */
     val appSource: String,

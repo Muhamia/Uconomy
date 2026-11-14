@@ -8,7 +8,7 @@
 > 统计页仍是占位页面；AI 模块（第四章）接口未定义，因此未实现。
 >
 > **要改自动记账 / 提醒相关代码，直接看 [第 13 章](#13-自动记账通知录入--待归类--每日提醒)**: 那里按调用顺序列了每个函数的作用与它在工作流中的位置。
-> **「为什么某笔支出没自动记上」看 [13.10](#1310-已知限制为什么有些支出没有自动记账)**: 前台支付既没有通知、微信也不向无障碍暴露页面文本，属于系统限制而非 bug。
+> **前台支付漏记已修复**（微信复用通知 id + 「已支」简写两个原因），修复过程与定位方法见 [13.10](#1310-曾经漏记的原因已修复并实测通过)。
 
 ---
 
@@ -42,7 +42,7 @@
 | 分类管理         | 预设分类只读；自定义分类可增删改，改名/删除自动同步账单  |
 | 区间查询         | 周 / 月 / 年 / 任意区间 / 某一天，全部 `Flow` 自动刷新   |
 | 统计             | 收支合计与结余、饼图分类占比、折线图趋势（自动补齐空桶） |
-| 通知自动记账     | 读取微信/支付宝支付通知 → 生成「待归类」账单；解析不出金额的落「无法识别」 |
+| 通知自动记账     | 读取微信/支付宝支付通知 → 生成「待归类」账单（含前台支付）；解析不出金额的落「无法识别」 |
 | 前台支付识别     | （实验）用无障碍服务读取支付结果页；实测微信不暴露页面文本，多数场景读不到，见 13.10 |
 | 每日归类提醒     | 到点若有待归类账单则发一条汇总通知，点击直达待归类页     |
 
@@ -380,7 +380,7 @@ suspend fun purgeResolvedEventsBefore(cutoff: Long): Int  // 清理已处理事�
 | --- | --- | --- |
 | `NotRelevant` | 不是微信/支付宝，或文本不含交易关键字 | 否 |
 | `Stale` | `postedTime` 早于 10 分钟窗口 | 否 |
-| `Duplicate(billId)` | 该 `notificationKey` 已生成过账单 | 只刷新事件文本 |
+| `Duplicate(billId)` | 该去重键（`notificationKey\|postTime`）已生成过账单 | 只刷新事件文本 |
 | `Parsed(eventId, billId)` | 解析出金额与方向，已建 `pending` 账单 | 是 |
 | `NeedsManual(eventId)` | 有交易特征但解析不出金额/方向 | 事件表 `needs_manual` |
 | `Ignored(eventId)` | 命中退款/收益等已知可忽略关键字 | 事件表 `ignored` |
@@ -546,7 +546,7 @@ sealed class UconomyException(message: String) : Exception(message) {
 | 通知事件独立成 `notification_events` 表              | 事件没有金额和方向，放进 `bills` 要绕过一串校验，还会污染统计口径                                     |
 | 解析不出金额/方向时不猜，落 `needs_manual`           | 记错金额比漏记更难发现；漏记至少能在「无法识别」页补救                                                |
 | `postedTime` 早于 10 分钟直接丢弃                    | 首次授权后系统会回放通知栏里的旧通知，不设窗口会把历史交易拉进来                                      |
-| 同一 `notificationKey` 只建一次账单                  | 通知被更新（如补上“已退款”）时只刷新事件文本，已生成账单不删不改                                      |
+| 同一去重键（`notificationKey\|postTime`）只建一次账单 | 通知被原地更新（postTime 不变）时只刷新事件文本；微信复用同一通知 id 推送的新交易会正常记账 |
 | 闹钟只排「下一次」，触发后再算下一次                 | 固定 24h 间隔在夏令时/换时区后会漂到 19:00 或 21:00                                                   |
 | 下一次触发用严格大于（`>`）判断                      | 触发瞬间会立刻重排；用 `>=` 会把同一时刻判成“今天未到点”，一天连发两次                                 |
 | `DailyReminderRunner` 先排下一天再查库发通知         | 查询或发通知抛异常时提醒链不会断，最坏只少一次提醒                                                    |
@@ -557,10 +557,10 @@ sealed class UconomyException(message: String) : Exception(message) {
 
 ## 9. 测试
 
-当前 **173 个用例全部通过**（`TimeRangesTest` 15 / `BillValidatorTest` 15 / `StatisticsCalculatorTest` 6 /
-`LedgerRepositoryBillTest` 25 / `LedgerRepositoryCategoryTest` 19 / `LedgerRepositoryIngestTest` 15 /
-`NotificationParserTest` 17 / `PayPageParserTest` 14 / `PayScanLogTest` 8 / `AutoRecordSettingsTest` 9 /
-`ReminderPlanTest` 14 / `MoneyInputTest` 5 / `FormatTest` 4 / `EditBillViewModelTest` 7），
+当前 **182 个用例全部通过**（`TimeRangesTest` 15 / `BillValidatorTest` 15 / `StatisticsCalculatorTest` 6 /
+`LedgerRepositoryBillTest` 25 / `LedgerRepositoryCategoryTest` 19 / `LedgerRepositoryIngestTest` 17 /
+`NotificationParserTest` 18 / `PayPageParserTest` 14 / `PayScanLogTest` 8 / `NotificationScanLogTest` 6 /
+`AutoRecordSettingsTest` 9 / `ReminderPlanTest` 14 / `MoneyInputTest` 5 / `FormatTest` 4 / `EditBillViewModelTest` 7），
 全部在 JVM 上运行，无需模拟器。
 
 ```bash
@@ -717,8 +717,8 @@ A：有。`MainActivity` 只负责建立 Compose 内容树，页面全部在 `ui
 **Q：测试为什么不用模拟器？**
 A：Robolectric 在 JVM 上模拟 Android 运行时，Room 用的是真实 SQLite 实现，既快又能覆盖真实 SQL（包括唯一索引、事务、`GROUP BY`）。
 
-**Q：为什么我付款后没有自动记账，别人转钱给我却记上了？**
-A：付款时你在微信前台，微信不弹系统通知，通知监听看不到；收款是「微信支付」服务号推来的消息，能走通知。读屏也补不了这个缺口——微信的窗口在无障碍树里没有子节点和文本（`roots=3, children=0`），实测如此。详见 13.10。这类交易请用首页「+」手动记录。
+**Q：为什么我付款后没有自动记账？**
+A：先看设置页「通知自检」有没有这条通知。如果有、且显示 `已存在`，是去重键命中（微信复用同一条通知，已修复）；显示 `无法识别` 则是通知文案没被解析，去「无法识别」页补录并把原文反馈。只有完全没有这条通知，才说明通知没到达。完整排查见 13.10。
 
 **Q：为什么要无障碍权限？会不会看到我所有内容？**
 A：原本是为了在前台支付时读取「支付成功」页（那条路通知监听拿不到）。范围被 `res/xml/accessibility_service_config.xml` 的 `packageNames` 限定为微信和支付宝两个包名，服务只读文本节点，不点击、不注入事件，也不上传数据。但实测微信不向无障碍暴露页面内容，所以这项功能已标为实验，不建议为此开启权限——详见 13.10。
@@ -782,10 +782,10 @@ A：监听服务的组件一直留在系统里，开关关闭时 `AutoRecordConf
 
 两条抓取链路的覆盖范围（互补，不是二选一）：
 
-| 场景 | 通知链路 | 读屏链路 |
+| 场景 | 通知链路（实测可用） | 读屏链路（实测不可用） |
 | --- | --- | --- |
-| 微信/支付宝在后台时支付 | ✅ 有通知 | ✅（页面不可见也能收到事件时才会扫） |
-| 应用在前台支付结果页 | ❌ 通常不发通知 | ✅ |
+| 微信/支付宝在后台时支付、收款 | ✅ 有通知 | ❌ 微信不暴露页面文本 |
+| 应用在前台支付 | ✅ 实测会弹通知（横幅、手表同步都能看到） | ❌ `roots=3, children=0`，读不到 |
 | 聊天消息、朋友圈、非支付页面 | ❌ 判定无关 | ❌ 判定为 NotPayPage |
 
 涉及模块与职责：
@@ -835,7 +835,7 @@ bills(pending) → 待归类页 / 抽屉角标 / 每日提醒计数
 | ③b | `NotificationParser.detectDirection(text)` | 调用前已把「微信支付」「支付宝」替换成空格，避免应用名里的“支付”被当成支出 |
 | ③c | `NotificationParser.buildNote(text, title)` | 正文优先、退化为标题，压缩空白并截断到 200 字 |
 | ④ | `LedgerRepository.STALE_NOTIFICATION_WINDOW_MILLIS` | 10 分钟。首次授权后系统会回放通知栏旧通知，靠这个常量挡住 |
-| ⑤ | `IngestResult.Duplicate(billId)` | 同一条通知被更新（如补“已退款”）时只更新事件文本，**不动已生成的账单** |
+| ⑤ | `IngestResult.Duplicate(billId)` | 去重键 = `notificationKey\|postTime`：同一条通知原地更新（postTime 不变）仍是重复；微信复用同一通知 id 推送的**新交易**（postTime 变化）会正常记账 |
 | ⑥ | `LedgerRepository.upsertEvent(...)` | 按 `notificationKey` 插入或更新事件行，返回事件 id |
 | ⑦ | `LedgerRepository.add(bill)` | 复用普通账单写入：校验 + `externalKey` 唯一约束兜底去重 |
 | ⑧ | `LedgerRepository.purgeResolvedEvents(now)` / `purgeResolvedEventsBefore(cutoff)` | 只删 `parsed`/`ignored`，`needs_manual` 永久保留直到用户处理 |
@@ -1009,7 +1009,7 @@ LedgerRepository.add(Bill(source = accessibility, status = pending, externalKey 
 | `status = pending` ⇒ `category = ""` | `BillValidator` | 待归类页展示错乱、`confirmBill` 幂等失效 |
 | `source = notification` ⇒ `externalKey` 非空 | `BillValidator` | 同一条通知会重复建账单 |
 | `externalKey` 全局唯一 | `UNIQUE(externalKey)` 索引 | 并发重复推送产生两条账单 |
-| `notificationKey` 唯一 | `UNIQUE(notificationKey)` 索引 | 事件被重复插入，「无法识别」出现重复条目 |
+| 去重键（`notificationKey\|postTime`）唯一 | `UNIQUE(notificationKey)` 索引 | 同一条通知被重复插入；只用 key 会把微信复用通知 id 的新交易误判为重复 |
 | 事件的 `billId` 非空 ⇒ `outcome = parsed` | `linkEventToBill` / `ingestNotification` | 补录后事件仍留在「无法识别」 |
 | 只有 `Parsed` 才写 `bills` | `ingestNotification` | 无金额账单进入统计 |
 | `source = accessibility` 也必须带 `externalKey` | `PayPageAccessibilityService` | 重复扫描同一页面会产生两条账单 |
@@ -1057,45 +1057,56 @@ adb shell dumpsys deviceidle unforce
 
 用命令开启无障碍后，系统设置里可能显示为已开启但服务未绑定，重启应用（或重进设置页）触发一次绑定即可。开机广播受系统保护，无法用 `adb shell am broadcast` 伪造，需重启设备验证；应用更新（覆盖安装）等价于 `MY_PACKAGE_REPLACED`。
 
-### 13.10 已知限制：为什么有些支出没有自动记账
+### 13.10 曾经漏记的原因（已修复并实测通过）
 
-这是本功能最容易被误解的地方，结论先写在这里。
+这一节记录一次真实排查的结论，避免后人重走。
 
-**现象**：用微信「扫一扫 / 付款码 / 转账」付出一笔钱后，账单里没有记录；但别人付钱给你（收款）时，却能被记录。
+**现象**：微信支付后没有生成账单；设置页「通知自检」显示 `已支￥0.01 -> 已存在`。
 
-**原因（按发生顺序）**：
+**修复后实测**：同一条通知变为 `已支￥0.01 -> 已记账 bill#N`，账单出现在「待归类」。
 
-1. **微信/支付宝在前台展示「支付成功」页时，不发系统通知。**
-   通知监听（`UconomyNotificationListenerService`）只能看到已经进入通知栏的通知，看不到应用内部页面。
-   支出发生在微信前台 → 没有通知 → 抓不到。
+**原因一：微信复用同一条通知，被误判为重复推送。**
 
-2. **收款为什么能记上？** 收款是「微信支付」服务号推来的消息，微信退到后台时它会走系统通知，
-   所以 `postedTime` 落在通知链路里，被 `NotificationParser` 解析成 `Parsed`（`isIncome = true`）。
+微信的「微信支付」通知不是每笔新建一条，而是**更新同一条通知**：连续两笔支付的
+`StatusBarNotification.key` 完全相同，只有正文和发布时间变化。
+原先去重键只用 `key`，于是第二笔起全部返回 `IngestResult.Duplicate`，一笔都不记账。
 
-3. **读屏补不了这个缺口（实测）。** 无障碍服务能拿到微信的窗口，但整棵树没有子节点、没有文本：
+修复：去重键改为 `notificationKey|postTime`。
 
-   | 观测 | 实测值 |
-   | --- | --- |
-   | 系统生效的 flags | `67`（含 `INCLUDE_NOT_IMPORTANT_VIEWS`、`RETRIEVE_INTERACTIVE_WINDOWS`） |
-   | `canRetrieveWindowContent` | `true` |
-   | 微信窗口 | `roots=3, children=0`，`texts=0` |
+```kotlin
+val dedupeKey = "${incoming.notificationKey}|$postedTime"
+```
 
-   即微信不向无障碍服务暴露页面内容，任何正则/判定规则都无数据可读。这不是本项目的 bug。
+同一通知原地更新时 `postTime` 不变 → 仍是重复；新交易 `postTime` 变化 → 正常记账。
+事件表的 `notificationKey` 列存的就是这个去重键（列名不变，唯一索引继续生效）。
 
-**当前能自动记录的场景**：
+**原因二：真实文案是「已支￥0.01」，"已支"不含"支付/付款"。**
 
-- 微信/支付宝**在后台**时产生的支付、收款通知；
-- 通知文本能被 `NotificationParser` 解析出金额与方向（否则进入「无法识别」等待补录）。
+方向判定只认 `付款|支付|消费|扣款|支出|转出|已付`，这条会被判成「无法识别」。
+修复：`EXPENSE_KEYWORDS` 增加 `已支`。
 
-**不能自动记录的场景**：
+**曾经误判的说法**：早期认为「应用在前台时微信不发系统通知」。
+实测推翻了它——前台支付确实会产生系统通知（通知栏横幅、手表同步都能看到）。
+问题不在"有没有通知"，而在去重键与文案解析。
 
-- 应用在前台完成支付（无通知 + 无无障碍文本）；
-- 通知被用户关闭、或被 `IGNORED_KEYWORDS` 判为退款类；
-- 通知文本里没有可确定的金额/方向（会留在「无法识别」，可补录）。
+**读屏链路仍然不可用**（与本问题无关）：微信窗口能拿到，但 `roots=3, children=0`、`texts=0`，
+页面内容不进入无障碍树。该项已标为实验，不影响通知链路。
 
-**兜底方式**：首页右下角「+」手动记账（金额、分类、时间三步）。待归类页的「无法识别」也能补录那些"有通知但解析不出金额"的条目。
+**当前仍存在的限制**：
 
-**怎么自查**：设置页「今日捕获 N 条」——支付前后数字不变，说明通知没有到达，属于上面的第 1 条；数字 +1 却没有账单，去「无法识别」页找。
+- 通知必须真的产生（关闭通知权限会读不到；应用被系统停用也会）；
+- 文案随微信版本变化，新写法需要往 `NotificationParser` 的词表/正则里补（自检能看到原文）；
+- 超过 10 分钟才送达的通知会被 `STALE_NOTIFICATION_WINDOW_MILLIS` 丢弃。
+
+**自查步骤**：支付后回设置页看「通知自检」——
+
+| 自检结果 | 含义 |
+| --- | --- |
+| `已记账 bill#N` | 正常，去「待归类」处理 |
+| `已存在` | 去重命中：确认是不是同一笔被重复推送 |
+| `无法识别` | 文案解析不出来，去「无法识别」页补录，并把原文反馈 |
+| `判定无关` | 文本没有命中交易关键词 |
+| 没有这条通知 | 通知没到达（检查通知使用权、应用是否被系统限制） |
 
 ---
 

@@ -107,6 +107,15 @@ class NotificationParserTest {
     }
 
     @Test
+    fun `微信支付通知的已支简写判为支出`() {
+        // 实测真实通知：标题「微信支付」，正文「已支￥0.01」。
+        val result = assertParsed(text = "已支￥0.01")
+
+        assertEquals(0.01, result.amount, 0.001)
+        assertFalse(result.isIncome)
+    }
+
+    @Test
     fun `跳过尾号干扰`() {
         val result = assertParsed(text = "尾号 1234 的卡支付 8.80 元")
 

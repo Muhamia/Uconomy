@@ -379,7 +379,20 @@ class LedgerRepository internal constructor(
         val postedTime = incoming.postedTime.takeIf { it > 0 } ?: now
         if (now - postedTime > STALE_NOTIFICATION_WINDOW_MILLIS) return IngestResult.Stale
 
-        val existing = eventDao.byNotificationKey(incoming.notificationKey)
+        /**
+         * 真实去重键 = 通知 key + 发布时间。
+         *
+         * 微信的「微信支付」通知是**复用同一条通知**逐笔更新的：连续两笔支付的
+         * `StatusBarNotification.key` 完全相同（同一通知 id），只有正文和发布时间变化。
+         * 只用 key 去重会把第二笔当成"同一通知的重复推送"直接判成 Duplicate，
+         * 表现就是「付了钱但没记账，自检显示已存在」。
+         *
+         * 同一条通知的更新不会改变 `postTime`，因此把发布时间并入键后：
+         * 更新 → 键相同（仍是重复）；新交易 → 新 postTime（正常记账）。
+         */
+        val dedupeKey = "${incoming.notificationKey}|$postedTime"
+
+        val existing = eventDao.byNotificationKey(dedupeKey)
         if (existing?.billId != null) {
             if (existing.title != incoming.title || existing.text != incoming.text) {
                 eventDao.update(existing.copy(title = incoming.title, text = incoming.text))
@@ -401,7 +414,7 @@ class LedgerRepository internal constructor(
                 is NotificationParseResult.Ignored -> NotificationEvent.OUTCOME_IGNORED
                 NotificationParseResult.NotRelevant -> return@withTransaction IngestResult.NotRelevant
             }
-            val eventId = upsertEvent(existing, incoming, postedTime, outcome, appSource, now)
+            val eventId = upsertEvent(existing, incoming, postedTime, outcome, appSource, now, dedupeKey)
 
             when (parsed) {
                 is NotificationParseResult.Parsed -> {
@@ -414,7 +427,8 @@ class LedgerRepository internal constructor(
                             note = parsed.note,
                             source = Bill.SOURCE_NOTIFICATION,
                             status = Bill.STATUS_PENDING,
-                            externalKey = incoming.notificationKey,
+                            // 与事件表共用同一个去重键：同一通知的更新不会产生第二条账单。
+                            externalKey = dedupeKey,
                             appSource = parsed.appSource,
                         ),
                     )
@@ -466,11 +480,12 @@ class LedgerRepository internal constructor(
         outcome: String,
         appSource: String,
         now: Long,
+        dedupeKey: String,
     ): Long {
         if (existing == null) {
             return eventDao.insert(
                 NotificationEventEntity(
-                    notificationKey = incoming.notificationKey,
+                    notificationKey = dedupeKey,
                     appSource = appSource,
                     packageName = incoming.packageName,
                     title = incoming.title,

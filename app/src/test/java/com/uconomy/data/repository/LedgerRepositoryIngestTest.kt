@@ -106,6 +106,37 @@ class LedgerRepositoryIngestTest : RepositoryTestBase() {
         assertEquals(Bill.STATUS_PENDING, bill.status)
     }
 
+    @Test
+    fun `同一通知被复用通知 id 连续推送两笔交易时都生成账单`() = runTest {
+        // 微信「微信支付」通知复用同一个 key，只有 postTime 与正文不同。
+        // 只用 key 去重会把第二笔当成重复推送漏记（真实踩过的坑）。
+        val first = repo.ingestNotification(
+            notification(text = "微信支付凭证，已支付 ¥0.01", postedTime = now),
+            now = now,
+        )
+        val second = repo.ingestNotification(
+            notification(text = "微信支付凭证，已支付 ¥0.01", postedTime = now + 40_000),
+            now = now + 40_000,
+        )
+
+        assertTrue("第一笔应记账，实际 $first", first is IngestResult.Parsed)
+        assertTrue("第二笔应记账，实际 $second", second is IngestResult.Parsed)
+        assertEquals(2, pendingBills().size)
+    }
+
+    @Test
+    fun `同一条通知的原地更新不会因 postTime 相同而重复记账`() = runTest {
+        repo.ingestNotification(notification(), now = now)
+
+        val result = repo.ingestNotification(
+            notification(text = "微信支付凭证，已支付 ¥12.34，已存零钱"),
+            now = now + 1_000,
+        )
+
+        assertTrue(result is IngestResult.Duplicate)
+        assertEquals(1, pendingBills().size)
+    }
+
     // ------------------------------------------------------------------ 无法识别
 
     @Test

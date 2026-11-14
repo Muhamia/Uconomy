@@ -42,6 +42,7 @@ import com.uconomy.accessibility.PayScanLog
 import com.uconomy.data.repository.LedgerRepository
 import com.uconomy.data.settings.AutoRecordSettings
 import com.uconomy.notification.NotificationAccess
+import com.uconomy.notification.NotificationScanLog
 import com.uconomy.notification.ReminderScheduler
 import com.uconomy.ui.common.formatDateTime
 
@@ -95,6 +96,10 @@ fun SettingsScreen(
     var scanLogEvents by remember { mutableStateOf(PayScanLog.recentEvents(context, 3)) }
     var scanLogPayment by remember { mutableStateOf(PayScanLog.latest(context)) }
     var scanLogReadable by remember { mutableStateOf(PayScanLog.hasReadableText(context)) }
+    // 通知自检：回答「这条支付通知到底有没有到达」。
+    var notificationEntries by remember {
+        mutableStateOf(NotificationScanLog.recentEntries(context, 3))
+    }
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
         notificationAccessGranted = NotificationAccess.isGranted(context)
         accessibilityGranted = AccessibilityAccess.isGranted(context)
@@ -102,6 +107,7 @@ fun SettingsScreen(
         scanLogEvents = PayScanLog.recentEvents(context, 3)
         scanLogPayment = PayScanLog.latest(context)
         scanLogReadable = PayScanLog.hasReadableText(context)
+        notificationEntries = NotificationScanLog.recentEntries(context, 3)
     }
 
     // 13+ 的 POST_NOTIFICATIONS 是运行时权限。申请结果不需要回写状态：
@@ -257,6 +263,29 @@ fun SettingsScreen(
                                 Text(
                                     text = "最近支付页：" + (scanLogPayment ?: "没有读到过支付页面"),
                                 )
+                            }
+                        },
+                    )
+                    HorizontalDivider()
+                }
+                item(key = "notification_diag") {
+                    ListItem(
+                        headlineContent = { Text("通知自检") },
+                        supportingContent = {
+                            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                if (notificationEntries.isEmpty()) {
+                                    Text(
+                                        text = "还没有收到微信/支付宝的通知。" +
+                                            "付款前后数字不变，就说明这笔交易没有产生通知",
+                                    )
+                                } else {
+                                    notificationEntries.forEach { line ->
+                                        Text(
+                                            text = "· $line",
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        )
+                                    }
+                                }
                             }
                         },
                     )

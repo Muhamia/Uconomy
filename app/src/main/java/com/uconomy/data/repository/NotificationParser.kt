@@ -52,7 +52,13 @@ object NotificationParser {
     private val IGNORED_KEYWORDS = Regex("退款|退货|收益|利息|报销|提现")
 
     private val INCOME_KEYWORDS = Regex("收款|到账|入账|收到|转入|收入")
-    private val EXPENSE_KEYWORDS = Regex("付款|支付|消费|扣款|支出|转出|已付")
+    /**
+     * 支出方向关键词。
+     *
+     * `已支` 是微信支付通知的真实简写（实测文案：「微信支付」/「已支￥0.01」），
+     * 单独列出是因为它既不含「支付」也不含「付款」，漏掉会让整笔交易被判成「无法识别」。
+     */
+    private val EXPENSE_KEYWORDS = Regex("付款|支付|消费|扣款|支出|转出|已付|已支")
 
     /** 同时出现收支关键字时，用更强的信号定方向。 */
     private val STRONG_INCOME_KEYWORDS = Regex("收款|到账|入账")
