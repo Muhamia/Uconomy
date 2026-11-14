@@ -4,7 +4,7 @@
 > 严格遵循 Android 官方 [应用架构指南](https://developer.android.google.cn/topic/architecture?hl=zh-cn)：
 > UI 只调用 Repository 的公开函数，不直接碰数据库。
 >
-> 当前进度：《5. 项目执行安排》第一至四阶段已完成——传统记账 6 个 MVP 页面、通知自动记账（包括“无法识别”和“待归类”两条流程）、每日归类提醒。
+> 当前进度：《5. 项目执行安排》第一至四阶段已完成——传统记账页面（首页 / 账单 / 新增记账 / 编辑记账 / 分类管理 / 设置 等）、通知自动记账（包括“无法识别”和“待归类”两条流程）、每日归类提醒。
 > 统计页仍是占位页面；AI 模块（第四章）接口未定义，因此未实现。
 >
 > **要改自动记账 / 提醒相关代码，直接看 [第 13 章](#13-自动记账通知录入--待归类--每日提醒)**: 那里按调用顺序列了每个函数的作用与它在工作流中的位置。
@@ -42,7 +42,7 @@
 | 待归类流程       | 通知录入 → `pending` → 用户归类 → `confirmed` → 参与统计 |
 | 分类管理         | 预设与自定义分类一视同仁，均可改名/换图标/删除，变更自动同步账单 |
 | 区间查询         | 周 / 月 / 年 / 任意区间 / 某一天，全部 `Flow` 自动刷新   |
-| 统计             | 收支合计与结余、饼图分类占比、折线图趋势（自动补齐空桶） |
+| 统计             | 首页展示收支合计与结余、饼图分类占比、折线图趋势（自动补齐空桶）；独立统计页仍为占位 |
 | 通知自动记账     | 读取微信/支付宝支付通知 → 生成「待归类」账单（含前台支付）；解析不出金额的落「无法识别」 |
 | 每日归类提醒     | 到点若有待归类账单则发一条汇总通知，点击直达待归类页     |
 
@@ -196,7 +196,7 @@ app/src/main/java/com/uconomy/
 ├── UconomyApplication.kt            # 应用入口：持有 AppContainer
 ├── MainActivity.kt                  # 唯一 Activity：只负责建立 Compose 内容树
 ├── di/
-│   └── AppContainer.kt              # 手工 DI：Database → Repository 单例（懒加载）
+│   └── AppContainer.kt              # 手工 DI：Database / Repository / 自动记账设置 / 提醒调度（懒加载单例）
 ├── data/
     ├── model/                       # 领域模型（不依赖 Android / Room）
     │   ├── Bill.kt                  # 账单 + source/status/appSource 常量
@@ -250,7 +250,7 @@ app/src/main/java/com/uconomy/
     ├── editbill/                    # 编辑记账：改分类/金额/时间/备注，可直接删除（账单页、首页条目进入）
     ├── categories/                  # 分类管理：预设与自定义分类均可改名/换图标/删除
     ├── stats/                       # 统计页占位
-    └── settings/                    # 设置：自动记账分组、每日提醒、分类管理、统计入口
+    └── settings/                    # 设置：自动记账分组、通知自检、每日提醒、分类管理、统计入口
 
 app/src/test/java/com/uconomy/
 ├── data/local/MigrationTest.kt          # 用真实 v1/v2 库建表后交给 Room 打开
@@ -340,7 +340,7 @@ suspend fun deleteCategory(id: Long): Int                // 返回变为未归�
 ```
 
 - `isPreset` 只表示「首次建库时播种」，不代表只读：预设分类同样可以改名、换图标、删除；
-- 名称去首尾空格后 1–10 字，同方向内唯一，「未归类」为保留名；
+- 名称去首尾空格后按 Unicode 码点计 1–10 字，同方向内唯一，「未归类」为保留名；
 - `emoji` 去首尾空格后按 Unicode 码点计 1–2 个字符（兼容 `☕`、`🏠`、`✈️`），否则抛 `InvalidArgument`；
 - 改名：同一事务内更新分类表 + 同步账单的 `category`；
 - 删除：同一事务内把该分类下账单置为 `category = ""`、`status = "pending"`，再删分类；**账单不删除**。
@@ -501,7 +501,7 @@ suspend fun purgeResolvedEventsBefore(cutoff: Long): Int  // 清理已处理事�
 | `amount` 四舍五入到分后 > 0                       | `InvalidArgument`                    |
 | `time > 0`                                        | `InvalidArgument`                    |
 | `note.length <= 200`                              | `InvalidArgument`                    |
-| `source ∈ {manual, notification, ai}`             | `InvalidArgument`                    |
+| `source ∈ {manual, notification, ai}`（另允许历史值 `accessibility`） | `InvalidArgument` |
 | `status ∈ {confirmed, pending}`                   | `InvalidArgument`                    |
 | `confirmed` 必须有分类，且分类存在、方向匹配      | `InvalidArgument`                    |
 | `pending` 必须为空分类                            | `InvalidArgument`                    |
@@ -513,7 +513,7 @@ suspend fun purgeResolvedEventsBefore(cutoff: Long): Int  // 清理已处理事�
 
 | 规则                                 | 违反时抛出        |
 | ------------------------------------ | ----------------- |
-| 名称去空格后 1–10 字                 | `InvalidArgument` |
+| 名称去空格后按码点计 1–10 字        | `InvalidArgument` |
 | 同方向内不重名                       | `InvalidArgument` |
 | 不能叫「未归类」                     | `InvalidArgument` |
 | `emoji` 去空格后 1–2 个 Unicode 码点 | `InvalidArgument` |
@@ -739,10 +739,10 @@ A：监听服务的组件一直留在系统里，开关关闭时 `AutoRecordConf
 | -------- | ---------------------- | -------------------------------------------------------------------------------------------------------------------------------- |
 | 首页     | `home`                 | 顶栏右上角 ＋ 进入新增记账（无悬浮按钮）、今日/本月收、支、结余卡片（上半今日、下半本月）、本月分类饼图（标题行右侧显示本月结余）、近 7 天支出趋势、全部/收入/支出筛选、按时间/金额排序、本月最近 20 条账单；点击账单直接进入编辑页 |
 | 账单     | `bills`                | 顶栏右上角 ＋ 进入新增记账；月份切换与月度汇总、列表/日历双视图、日历支出圆点、点选日期筛选、列表按天分组并显示当日收支小计；点击账单直接进入编辑页 |
-| 待归类   | `pending`              | 列出 `pending` 账单（时间/金额/来源应用），点「去分类」进归类页；归类成功后可撤销（`revertToPending`）；右上角「无法识别」进事件页 |
+| 待归类   | `pending`              | 列出 `pending` 账单（🕓「未归类」、备注/时间、金额、通知来源应用），点「去分类」进归类页；归类成功后弹带「撤销」的 Snackbar（`revertToPending`）；右上角「无法识别」进事件页 |
 | 归类     | `classify?billId=`     | 按方向给出候选分类、可改金额，确定后 `confirmBill(id, category, amount)`；取消返回，不改数据 |
 | 无法识别 | `unrecognized`         | 列出 `needs_manual` 事件；「补录」带原文/时间跳新增记账页，保存后 `linkEventToBill`；「忽略」需二次确认（`ignoreEvent`） |
-| 新增记账 | `add_bill?note=&time=&eventId=` | 支出/收入切换、分类网格（含「新增分类」）、自定义分类回填、金额输入过滤、系统日期+时间选择、备注单行 ≤200 字；可带参预填（补录流程用） |
+| 新增记账 | `add_bill?note=&time=&eventId=` | 支出/收入切换、分类网格（含「＋自定义」）、自定义分类回填、金额输入过滤、系统日期+时间选择、备注单行 ≤200 字；可带参预填（补录流程用） |
 | 编辑记账 | `edit_bill?billId=`     | 从账单页列表/日历或首页「最近账单」点击条目直接进入：支出/收入切换（切换清空分类）、分类网格、金额、时间、备注；左下角「删除」二次确认、右下角「确定」；保存/删除后返回，列表由 Flow 自动刷新 |
 | 分类管理 | `categories?isIncome=` | 支出/收入页签、预设分类标「预设分类 · 可编辑」、自定义分类标「自定义分类」，两类都可改名/换图标/删除；删除提示「账单将变为未归类」 |
 | 设置     | `settings`             | 自动记账分组（总开关、通知使用权状态与跳转、通知自检、每日提醒开关与时间、监听微信/支付宝）、分类管理、统计页入口 |
@@ -750,7 +750,7 @@ A：监听服务的组件一直留在系统里，开关关闭时 `AutoRecordConf
 
 约定：
 
-- UI 不直接访问 Room；图标全部来自 `Category.emoji`，找不到分类时显示「未归类 + ❓」；
+- UI 不直接访问 Room；图标全部来自 `Category.emoji`：分类为空（待归类）显示 🕓 与「未归类」，分类存在但找不到图标时显示 ❓；
 - 首页左上角汇总卡片上半为「今日」、下半为「本月」（自然月 1 日至月末），两半各含支出 / 收入 / 结余三行，每行都是文字在上、数字在下；
 - 首页分类饼图取可用区域最短边作直径并居中绘制圆环，卡片宽高比变化时仍保持正圆；
 - 首页账单列表不按天分组（只取本月最近 20 条），按天分组与日小计只出现在账单页；
@@ -811,10 +811,10 @@ UconomyNotificationListenerService.onNotificationPosted(sbn)
 LedgerRepository.ingestNotification(incoming)
         │  ③ NotificationParser.parse(...) → 四选一
         │  ④ 10 分钟窗口：now - postedTime > 10min → Stale
-        │  ⑤ notificationKey 已有 billId → Duplicate（只刷新事件文本）
+        │  ⑤ 去重键（notificationKey|postTime）已存在且已有 billId → Duplicate（只刷新事件文本）
         ▼  withTransaction
         │  ⑥ upsertEvent(...) 写 notification_events
-        │  ⑦ 仅 Parsed：add(Bill(status=pending, category="", externalKey=key))
+        │  ⑦ 仅 Parsed：add(Bill(status=pending, category="", externalKey=去重键))
         │  ⑧ purgeResolvedEvents(now)：清理 30 天前已处理事件
         ▼
 bills(pending) → 待归类页 / 抽屉角标 / 每日提醒计数
@@ -849,7 +849,7 @@ bills(pending) → 待归类页 / 抽屉角标 / 每日提醒计数
         │                    repository.confirmBill(id, category, amount)
         ▼                                   │
     回到待归类页 ◀── ClassifyEffect.Classified ──┘
-        │  写入 nav 结果 → Snackbar「已归入 X」+ 撤销
+        │  写入 nav 结果 → Snackbar「已归类到 X」+ 撤销
         ▼
 repository.revertToPending(id)   ← 点撤销
 ```
@@ -858,7 +858,7 @@ repository.revertToPending(id)   ← 点撤销
 | --- | --- |
 | `LedgerRepository.pendingBills()` | 列表数据源，只返回 `status = pending`，`time` 倒序 |
 | `ClassifyViewModel.loadBill()` | 读 `billById` + 按 `isIncome` 拉候选分类；账单不存在或已不是 `pending` 时置 `missing = true`（页面提示已被处理），分类改名/删除时会自动清掉失效的选中项 |
-| `ClassifyViewModel.confirm()` | 校验金额文本 → 调 `confirmBill`；失败发 `ClassifyEffect` 错误，成功发 `Classified` |
+| `ClassifyViewModel.confirm()` | 校验金额文本 → 调 `confirmBill`；失败写入 `errorMessage`（页面 Snackbar 提示），成功发 `Classified` |
 | `LedgerRepository.confirmBill(id, category, amount)` | `amount` 为 null 沿用原值；只对 `pending` 生效（幂等） |
 | `PendingEvent.Classified` | 接收导航结果，弹带「撤销」的 Snackbar；`PendingEvent.UndoRequested` 转调 `revertToPending` |
 | `LedgerRepository.revertToPending(id)` | 撤销：清空分类、状态退回 `pending` |
