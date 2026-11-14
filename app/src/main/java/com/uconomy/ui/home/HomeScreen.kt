@@ -19,7 +19,6 @@ import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
-import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -43,8 +42,10 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.uconomy.data.model.Summary
 import com.uconomy.data.repository.LedgerRepository
+import com.uconomy.ui.common.BillActionDialog
 import com.uconomy.ui.common.BillRow
 import com.uconomy.ui.common.CategoryPieChart
+import com.uconomy.ui.common.DeleteBillDialog
 import com.uconomy.ui.common.TrendLineChart
 import com.uconomy.ui.common.formatAmount
 
@@ -82,6 +83,11 @@ fun HomeScreen(
     onMenuClick: () -> Unit,
 ) {
     val snackbarHostState = remember { SnackbarHostState() }
+    LaunchedEffect(state.infoMessage) {
+        val message = state.infoMessage ?: return@LaunchedEffect
+        snackbarHostState.showSnackbar(message)
+        onEvent(HomeEvent.InfoShown)
+    }
     LaunchedEffect(state.errorMessage) {
         val message = state.errorMessage ?: return@LaunchedEffect
         snackbarHostState.showSnackbar(message)
@@ -97,12 +103,13 @@ fun HomeScreen(
                         Icon(Icons.Default.Menu, contentDescription = "打开导航菜单")
                     }
                 },
+                actions = {
+                    // 记账入口放顶栏右侧，与左侧菜单对称；悬浮 FAB 会压住列表最后一条账单。
+                    IconButton(onClick = { onEvent(HomeEvent.AddClicked) }) {
+                        Icon(Icons.Default.Add, contentDescription = "记一笔")
+                    }
+                },
             )
-        },
-        floatingActionButton = {
-            FloatingActionButton(onClick = { onEvent(HomeEvent.AddClicked) }) {
-                Icon(Icons.Default.Add, contentDescription = "记一笔")
-            }
         },
         snackbarHost = { SnackbarHost(snackbarHostState) },
     ) { padding ->
@@ -203,7 +210,7 @@ fun HomeScreen(
                     BillRow(
                         bill = bill,
                         emoji = state.categoryEmoji[bill.category],
-                        onClick = { onEvent(HomeEvent.BillClicked(bill.id)) },
+                        onClick = { onEvent(HomeEvent.BillClicked(bill)) },
                     )
                 }
                 if (state.bills.isEmpty()) {
@@ -222,6 +229,18 @@ fun HomeScreen(
             }
         }
     }
+
+    BillActionDialog(
+        bill = state.actionTarget,
+        onEdit = { onEvent(HomeEvent.EditClicked) },
+        onDelete = { onEvent(HomeEvent.DeleteClicked) },
+        onDismiss = { onEvent(HomeEvent.ActionDismissed) },
+    )
+    DeleteBillDialog(
+        bill = state.deleteTarget,
+        onConfirm = { onEvent(HomeEvent.DeleteConfirmed) },
+        onDismiss = { onEvent(HomeEvent.DeleteDismissed) },
+    )
 }
 
 /**

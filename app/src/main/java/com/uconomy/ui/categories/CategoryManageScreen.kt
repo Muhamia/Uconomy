@@ -57,6 +57,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.uconomy.data.model.Category
 import com.uconomy.data.repository.LedgerRepository
+import com.uconomy.ui.common.takeCodePoints
 
 private val EmojiPalette = listOf(
     "🍜", "🍔", "☕", "🍎", "🍰", "🥗",
@@ -186,7 +187,7 @@ fun CategoryManageScreen(
                 Column {
                     OutlinedTextField(
                         value = name,
-                        onValueChange = { name = it.take(Category.NAME_MAX_LENGTH) },
+                        onValueChange = { name = it.takeCodePoints(Category.NAME_MAX_LENGTH) },
                         label = { Text("分类名称（1–${Category.NAME_MAX_LENGTH} 字）") },
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth(),
@@ -297,18 +298,17 @@ private fun CategoryRow(
                 overflow = TextOverflow.Ellipsis,
             )
             Text(
-                text = if (category.isPreset) "预设分类" else "自定义分类",
+                text = if (category.isPreset) "预设分类 · 可编辑" else "自定义分类",
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
         }
-        if (!category.isPreset) {
-            val compact = PaddingValues(horizontal = 8.dp)
-            TextButton(onClick = onRename, contentPadding = compact) { Text("改名") }
-            TextButton(onClick = onEmoji, contentPadding = compact) { Text("图标") }
-            TextButton(onClick = onDelete, contentPadding = compact) {
-                Text("删除", color = MaterialTheme.colorScheme.error)
-            }
+        // 预设分类与自定义分类一样可以改名、换图标、删除：预设只表示「首次建库时自动创建」。
+        val compact = PaddingValues(horizontal = 8.dp)
+        TextButton(onClick = onRename, contentPadding = compact) { Text("改名") }
+        TextButton(onClick = onEmoji, contentPadding = compact) { Text("图标") }
+        TextButton(onClick = onDelete, contentPadding = compact) {
+            Text("删除", color = MaterialTheme.colorScheme.error)
         }
     }
 }
@@ -330,7 +330,7 @@ private fun AddCategoryDialog(
             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 OutlinedTextField(
                     value = name,
-                    onValueChange = { name = it.take(Category.NAME_MAX_LENGTH) },
+                    onValueChange = { name = it.takeCodePoints(Category.NAME_MAX_LENGTH) },
                     label = { Text("分类名称（1–${Category.NAME_MAX_LENGTH} 字）") },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth(),

@@ -56,7 +56,7 @@ sealed interface CategoryManageEffect {
 }
 
 /**
- * 分类管理：支出/收入两个页签，预设分类只读，自定义分类可改名、改图标、删除。
+ * 分类管理：支出/收入两个页签，预设分类与自定义分类一样可以改名、改图标、删除。
  *
  * 新建成功时额外发出 [CategoryManageEffect.CategoryCreated]，供「新增记账 → 自定义」流程回填选中。
  */

@@ -240,18 +240,17 @@ class LedgerRepository internal constructor(
     }
 
     /**
-     * 重命名自定义分类。
+     * 重命名分类。
      *
      * 同一事务内：先更新分类表，再把所有 `category` 等于旧名称且收支方向相同的账单改为新名称。
+     *
+     * 预设分类同样可以改名——「预设」只表示它由初始化写入、可以一键恢复，不表示只读。
      */
     suspend fun renameCategory(id: Long, newName: String) {
         val trimmed = validateCategoryName(newName)
         database.withTransaction {
             val existing = categoryDao.byId(id)
                 ?: throw UconomyException.NotFound("分类不存在：id=$id")
-            if (existing.isPreset) {
-                throw UconomyException.PresetLocked("预设分类不可改名：${existing.name}")
-            }
             if (existing.name == trimmed) return@withTransaction
 
             if (categoryDao.countByName(trimmed, existing.isIncome, excludeId = id) > 0) {
@@ -268,31 +267,26 @@ class LedgerRepository internal constructor(
     }
 
     /**
-     * 修改自定义分类的 emoji。
+     * 修改分类图标（预设分类同样可以改）。
      *
-     * 预设分类的图标随建表写入且不可修改，调用时直接抛 [UconomyException.PresetLocked]。
+     * 图标按 Unicode 码点校验长度，`🛍️` 这种「emoji + 变体选择符」按 1 个字符算。
      */
     suspend fun updateCategoryEmoji(id: Long, emoji: String) {
         val icon = validateEmoji(emoji)
         val existing = categoryDao.byId(id)
             ?: throw UconomyException.NotFound("分类不存在：id=$id")
-        if (existing.isPreset) {
-            throw UconomyException.PresetLocked("预设分类不可修改图标：${existing.name}")
-        }
         categoryDao.update(existing.copy(emoji = icon))
     }
 
     /**
-     * 删除自定义分类，返回因此变为未归类的账单数。
+     * 删除分类，返回因此变为未归类的账单数。
      *
      * 同一事务内：先把该分类下的账单置为 `pending` + 空分类，再删除分类记录；账单本身不删除。
+     * 预设分类也可以删除：`onCreate` 只在首次建库时播种，删掉之后不会被自动建回来。
      */
     suspend fun deleteCategory(id: Long): Int = database.withTransaction {
         val existing = categoryDao.byId(id)
             ?: throw UconomyException.NotFound("分类不存在：id=$id")
-        if (existing.isPreset) {
-            throw UconomyException.PresetLocked("预设分类不可删除：${existing.name}")
-        }
 
         val affected = billDao.detachCategory(
             name = existing.name,
@@ -528,12 +522,19 @@ class LedgerRepository internal constructor(
         }
     }
 
-    /** 分类名规范化与校验：去首尾空格后 1–10 字，且不能是保留名。 */
+    /**
+     * 分类名规范化与校验：去首尾空格后 1–10 字，且不能是保留名。
+     *
+     * 长度按 **Unicode 码点** 而不是 `String.length` 计算：`🍜` 在 UTF-16 里占 2 个单元，
+     * 用 `length` 会让一个 emoji 吃掉两个字的额度，输入框与列表的截断位置也会错位，
+     * 表现为「输入的名字和显示的不一样」。
+     */
     private fun validateCategoryName(raw: String): String {
         val trimmed = raw.trim()
-        if (trimmed.length !in Category.NAME_MIN_LENGTH..Category.NAME_MAX_LENGTH) {
+        val length = trimmed.codePointCount(0, trimmed.length)
+        if (length !in Category.NAME_MIN_LENGTH..Category.NAME_MAX_LENGTH) {
             throw UconomyException.InvalidArgument(
-                "分类名称去首尾空格后必须为 ${Category.NAME_MIN_LENGTH}–${Category.NAME_MAX_LENGTH} 字，实际为「$trimmed」",
+                "分类名称去首尾空格后必须为 ${Category.NAME_MIN_LENGTH}–${Category.NAME_MAX_LENGTH} 字，实际为 $length 字"
             )
         }
         if (trimmed == Category.RESERVED_NAME) {

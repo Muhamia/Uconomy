@@ -26,6 +26,8 @@ data class AddBillUiState(
     val amountText: String = "",
     val time: Long = System.currentTimeMillis(),
     val note: String = "",
+    /** 编辑已有账单时为 true，标题与保存按钮文案据此切换。 */
+    val isEditing: Boolean = false,
     val isSaving: Boolean = false,
     val isLoadingCategories: Boolean = true,
     val errorMessage: String? = null,
@@ -54,9 +56,10 @@ sealed interface AddBillEffect {
 }
 
 /**
- * 新增记账：支出/收入切换、分类选择、金额、时间、备注。
+ * 新增/编辑记账：支出/收入切换、分类选择、金额、时间、备注。
  *
  * 「+ 自定义」跳转分类管理新建分类；返回后通过 [customCategoryCreated] 自动选中。
+ * 传入 `editingBillId > 0` 时进入编辑模式：表单预填该账单，保存走更新而不是新增。
  */
 class AddBillViewModel(
     private val repository: LedgerRepository,
@@ -64,6 +67,8 @@ class AddBillViewModel(
     initialTime: Long = 0L,
     /** 由「无法识别」页补录时传入的事件 id，保存成功后把事件标记为已解析。 */
     private val linkedEventId: Long = 0L,
+    /** 编辑模式下的账单 id；0 表示新增。 */
+    private val editingBillId: Long = 0L,
 ) : ViewModel() {
 
     private val _uiState = MutableStateFlow(
@@ -82,9 +87,57 @@ class AddBillViewModel(
     private var categoriesJob: Job? = null
     private var pendingCreatedCategory: String? = null
 
+    /** 编辑模式下的原始账单；保存时在它基础上覆盖用户改过的字段。 */
+    private var originalBill: Bill? = null
+
     init {
-        loadCategories(isIncome = false)
+        if (editingBillId > 0L) {
+            loadEditingBill()
+        } else {
+            loadCategories(isIncome = false)
+        }
     }
+
+    /**
+     * 编辑模式：把已有账单填进表单。
+     *
+     * 先回填表单再按账单的收支方向拉分类——顺序反了，[loadCategories] 的
+     * 「选中项必须在可选项里」校验会把刚回填的分类清掉。
+     */
+    private fun loadEditingBill() {
+        viewModelScope.launch {
+            try {
+                val bill = repository.billById(editingBillId)
+                    ?: throw IllegalStateException("账单不存在或已被删除")
+                originalBill = bill
+                _uiState.update {
+                    it.copy(
+                        isEditing = true,
+                        isIncome = bill.isIncome,
+                        amountText = formatAmountForInput(bill.amount),
+                        time = bill.time,
+                        note = bill.note,
+                        selectedCategory = bill.category.takeIf { name -> name.isNotBlank() },
+                        isLoadingCategories = true,
+                    )
+                }
+                loadCategories(bill.isIncome)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                _uiState.update {
+                    it.copy(
+                        isLoadingCategories = false,
+                        errorMessage = error.message ?: "加载账单失败",
+                    )
+                }
+            }
+        }
+    }
+
+    /** 金额回填成「12」而不是「12.0」，避免用户看到多余的尾零。 */
+    private fun formatAmountForInput(amount: Double): String =
+        if (amount % 1.0 == 0.0) amount.toLong().toString() else amount.toString()
 
     fun onEvent(event: AddBillEvent) {
         when (event) {
@@ -175,18 +228,33 @@ class AddBillViewModel(
         viewModelScope.launch {
             _uiState.update { it.copy(isSaving = true, errorMessage = null) }
             try {
-                val billId = repository.add(
-                    Bill(
-                        amount = amount,
-                        category = category,
-                        time = state.time,
-                        isIncome = state.isIncome,
-                        note = state.note,
-                        source = Bill.SOURCE_MANUAL,
-                        status = Bill.STATUS_CONFIRMED,
-                    ),
-                )
-                linkEventIfNeeded(billId)
+                val original = originalBill
+                if (original != null) {
+                    // 编辑：保留 source/status/externalKey/appSource，只覆盖用户能改的字段。
+                    // 否则通知自动录入的账单改一次金额就会退化成手动录入，并丢掉去重键。
+                    repository.update(
+                        original.copy(
+                            amount = amount,
+                            category = category,
+                            time = state.time,
+                            isIncome = state.isIncome,
+                            note = state.note,
+                        ),
+                    )
+                } else {
+                    val billId = repository.add(
+                        Bill(
+                            amount = amount,
+                            category = category,
+                            time = state.time,
+                            isIncome = state.isIncome,
+                            note = state.note,
+                            source = Bill.SOURCE_MANUAL,
+                            status = Bill.STATUS_CONFIRMED,
+                        ),
+                    )
+                    linkEventIfNeeded(billId)
+                }
                 _effects.send(AddBillEffect.NavigateBack)
             } catch (cancelled: CancellationException) {
                 throw cancelled
@@ -221,8 +289,17 @@ class AddBillViewModel(
             initialNote: String = "",
             initialTime: Long = 0L,
             linkedEventId: Long = 0L,
+            editingBillId: Long = 0L,
         ): ViewModelProvider.Factory = viewModelFactory {
-            initializer { AddBillViewModel(repository, initialNote, initialTime, linkedEventId) }
+            initializer {
+                AddBillViewModel(
+                    repository = repository,
+                    initialNote = initialNote,
+                    initialTime = initialTime,
+                    linkedEventId = linkedEventId,
+                    editingBillId = editingBillId,
+                )
+            }
         }
     }
 }

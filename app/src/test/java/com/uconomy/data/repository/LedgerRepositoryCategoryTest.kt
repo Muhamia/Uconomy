@@ -85,12 +85,16 @@ class LedgerRepositoryCategoryTest : RepositoryTestBase() {
     }
 
     @Test
-    fun `updateCategoryEmoji 不能修改预设分类`() = runTest {
-        val presetId = repo.categories(isIncome = false).first().first { it.name == "餐饮" }.id
+    fun `updateCategoryEmoji 可以修改预设分类的图标`() = runTest {
+        val preset = repo.categories(isIncome = false).first().first { it.name == "餐饮" }
 
-        assertThrowsSuspend(UconomyException.PresetLocked::class) {
-            repo.updateCategoryEmoji(presetId, "🍔")
-        }
+        repo.updateCategoryEmoji(preset.id, "🍔")
+
+        val updated = repo.categories(isIncome = false).first().first { it.id == preset.id }
+        assertEquals("🍔", updated.emoji)
+        assertEquals("餐饮", updated.name)
+        // 预设标记本身不变：它只表示「由初始化写入」，不是只读标记。
+        assertTrue(updated.isPreset)
     }
 
     @Test
@@ -161,12 +165,16 @@ class LedgerRepositoryCategoryTest : RepositoryTestBase() {
     }
 
     @Test
-    fun `预设分类不可改名`() = runTest {
-        val presetId = repo.categories(isIncome = false).first().first { it.name == "餐饮" }.id
+    fun `预设分类可以改名并同步账单`() = runTest {
+        val preset = repo.categories(isIncome = false).first().first { it.name == "餐饮" }
+        val billId = repo.add(bill(amount = 30.0, category = "餐饮"))
 
-        assertThrowsSuspend(UconomyException.PresetLocked::class) {
-            repo.renameCategory(presetId, "吃饭")
-        }
+        repo.renameCategory(preset.id, "吃饭")
+
+        val updated = repo.categories(isIncome = false).first().first { it.id == preset.id }
+        assertEquals("吃饭", updated.name)
+        assertTrue(updated.isPreset)
+        assertEquals("吃饭", repo.billById(billId)!!.category)
     }
 
     @Test
@@ -218,11 +226,28 @@ class LedgerRepositoryCategoryTest : RepositoryTestBase() {
     }
 
     @Test
-    fun `预设分类不可删除`() = runTest {
-        val presetId = repo.categories(isIncome = false).first().first { it.name == "快递" }.id
+    fun `预设分类可以删除 账单退回待归类`() = runTest {
+        val preset = repo.categories(isIncome = false).first().first { it.name == "快递" }
+        val billId = repo.add(bill(amount = 12.0, category = "快递"))
 
-        assertThrowsSuspend(UconomyException.PresetLocked::class) {
-            repo.deleteCategory(presetId)
+        val affected = repo.deleteCategory(preset.id)
+
+        assertEquals(1, affected)
+        assertFalse(repo.categories(isIncome = false).first().any { it.id == preset.id })
+        val bill = repo.billById(billId)!!
+        assertEquals(Bill.STATUS_PENDING, bill.status)
+        assertEquals("", bill.category)
+    }
+
+    @Test
+    fun `分类名长度按码点计算 emoji 只占一个字`() = runTest {
+        // 10 个 🍜 在 UTF-16 里是 20 个单元，按码点算才是 10 字——输入框和校验必须用同一口径，
+        // 否则会出现「输入 6 个字就被拦住」或把代理对切半导致显示成别的字符。
+        val id = repo.addCategory("🍜".repeat(Category.NAME_MAX_LENGTH), isIncome = false, emoji = "🍜")
+        assertTrue(id > 0)
+
+        assertThrowsSuspend(UconomyException.InvalidArgument::class) {
+            repo.addCategory("🍜".repeat(Category.NAME_MAX_LENGTH + 1), isIncome = false, emoji = "🍜")
         }
     }
 

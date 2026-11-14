@@ -39,10 +39,13 @@ abstract class UconomyDatabase : RoomDatabase() {
         const val DATABASE_NAME = "uconomy.db"
 
         /**
-         * 1 → 2：把两个预设「其他」替换为「快递」（支出）与「兼职」（收入）。
+         * 1 → 2：只做数据迁移——把两个预设「其他」替换为「快递」（支出）与「兼职」（收入）。
          *
-         * 只改预设行；账单里保存的是分类名，因此同步更新账单，避免出现指向不存在分类的记录。
-         * 若用户恰好已自建同名分类，则用 `UPDATE OR IGNORE` + 删除旧预设行做合并，避免唯一索引冲突。
+         * 该版本**不改变表结构**，所以 `1.json` 与 `2.json` 的建表语句完全一致；
+         * 分类图标 `emoji` 是 v3 才引入的列，见 [MIGRATION_2_3]。
+         *
+         * 账单里保存的是分类名，因此改名必须同步更新账单，避免出现指向不存在分类的记录。
+         * 若用户恰好自建了同名分类，则用 `UPDATE OR IGNORE` + 删除旧预设行做合并，避免唯一索引冲突。
          */
         val MIGRATION_1_2 = object : Migration(1, 2) {
             override fun migrate(db: SupportSQLiteDatabase) {
@@ -76,6 +79,59 @@ abstract class UconomyDatabase : RoomDatabase() {
         }
 
         /**
+         * 幂等地补一列。
+         *
+         * 迁移脚本可能被重复执行到同一结构上（旧库被手工修过、或 2→3 需要兜底），
+         * 直接 `ALTER TABLE ... ADD COLUMN` 会报 `duplicate column name`，所以先问 PRAGMA。
+         */
+        private fun ensureColumn(db: SupportSQLiteDatabase, table: String, column: String, ddl: String) {
+            if (column in columnsOf(db, table)) return
+            db.execSQL("ALTER TABLE `$table` ADD COLUMN $ddl")
+        }
+
+        private fun columnsOf(db: SupportSQLiteDatabase, table: String): Set<String> =
+            db.query("PRAGMA table_info(`$table`)").use { cursor ->
+                val nameIndex = cursor.getColumnIndexOrThrow("name")
+                buildSet {
+                    while (cursor.moveToNext()) add(cursor.getString(nameIndex))
+                }
+            }
+
+        /**
+         * 给升级上来的预设分类补图标（已设置过的不动）。
+         *
+         * 图标在这里**内联固化**，而不是读 [PresetCategories]：迁移一旦发布就不该随业务常量漂移，
+         * 否则同一台设备在不同 App 版本上升级会得到不同结果。
+         */
+        private fun backfillPresetEmoji(db: SupportSQLiteDatabase) {
+            val sql = "UPDATE categories SET emoji = ? " +
+                "WHERE name = ? AND isIncome = ? AND isPreset = 1 AND emoji = ''"
+            PRESET_EMOJI_AT_V3.forEach { (name, isIncome, emoji) ->
+                db.execSQL(sql, arrayOf<Any>(emoji, name, if (isIncome) 1 else 0))
+            }
+        }
+
+        /** v3 引入 `emoji` 时 16 个预设分类的图标快照，只用于迁移回填。 */
+        private val PRESET_EMOJI_AT_V3: List<Triple<String, Boolean, String>> = listOf(
+            Triple("餐饮", false, "\uD83C\uDF5C"),
+            Triple("日用", false, "\uD83E\uDDF4"),
+            Triple("交通", false, "\uD83D\uDE8C"),
+            Triple("购物", false, "\uD83D\uDECD\uFE0F"),
+            Triple("居住", false, "\uD83C\uDFE0"),
+            Triple("娱乐", false, "\uD83C\uDFAE"),
+            Triple("医疗", false, "\uD83D\uDC8A"),
+            Triple("教育", false, "\uD83D\uDCDA"),
+            Triple("人情", false, "\uD83C\uDF80"),
+            Triple("快递", false, "\uD83D\uDCE6"),
+            Triple("工资", true, "\uD83D\uDCBC"),
+            Triple("奖金", true, "\uD83C\uDF81"),
+            Triple("红包", true, "\uD83E\uDDE7"),
+            Triple("分红", true, "\uD83D\uDCC8"),
+            Triple("股票", true, "\uD83D\uDCCA"),
+            Triple("兼职", true, "\uD83D\uDCAA"),
+        )
+
+        /**
          * 2 → 3：新增通知来源列与通知事件表。
          *
          * `appSource` 可空：历史账单与手动录入都没有来源，用 NULL 表示「不适用」，
@@ -83,7 +139,10 @@ abstract class UconomyDatabase : RoomDatabase() {
          */
         val MIGRATION_2_3 = object : Migration(2, 3) {
             override fun migrate(db: SupportSQLiteDatabase) {
-                db.execSQL("ALTER TABLE `bills` ADD COLUMN `appSource` TEXT")
+                // 兜底：个别 v2 库可能是从 v1 升级中断留下的，结构里没有 emoji，先补齐再继续。
+                ensureColumn(db, table = "categories", column = "emoji", ddl = "`emoji` TEXT NOT NULL DEFAULT ''")
+                backfillPresetEmoji(db)
+                ensureColumn(db, table = "bills", column = "appSource", ddl = "`appSource` TEXT")
                 db.execSQL(
                     """
                     CREATE TABLE IF NOT EXISTS `notification_events` (
