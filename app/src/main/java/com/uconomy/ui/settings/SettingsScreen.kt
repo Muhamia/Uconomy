@@ -37,8 +37,6 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
-import com.uconomy.accessibility.AccessibilityAccess
-import com.uconomy.accessibility.PayScanLog
 import com.uconomy.data.repository.LedgerRepository
 import com.uconomy.data.settings.AutoRecordSettings
 import com.uconomy.notification.NotificationAccess
@@ -86,27 +84,12 @@ fun SettingsScreen(
     var notificationAccessGranted by remember {
         mutableStateOf(NotificationAccess.isGranted(context))
     }
-    // 无障碍同样是系统级开关，用户从系统设置返回后必须重查。
-    var accessibilityGranted by remember {
-        mutableStateOf(AccessibilityAccess.isGranted(context))
-    }
-    // 读屏自检：用户没有电脑/数据线时，这是唯一能自查"读到没读到"的入口。
-    // 三类记录分开显示：服务是否连接 → 是否收到事件 → 是否认成支付页。
-    var scanLogLifecycle by remember { mutableStateOf(PayScanLog.latestLifecycle(context)) }
-    var scanLogEvents by remember { mutableStateOf(PayScanLog.recentEvents(context, 3)) }
-    var scanLogPayment by remember { mutableStateOf(PayScanLog.latest(context)) }
-    var scanLogReadable by remember { mutableStateOf(PayScanLog.hasReadableText(context)) }
     // 通知自检：回答「这条支付通知到底有没有到达」。
     var notificationEntries by remember {
         mutableStateOf(NotificationScanLog.recentEntries(context, 3))
     }
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
         notificationAccessGranted = NotificationAccess.isGranted(context)
-        accessibilityGranted = AccessibilityAccess.isGranted(context)
-        scanLogLifecycle = PayScanLog.latestLifecycle(context)
-        scanLogEvents = PayScanLog.recentEvents(context, 3)
-        scanLogPayment = PayScanLog.latest(context)
-        scanLogReadable = PayScanLog.hasReadableText(context)
         notificationEntries = NotificationScanLog.recentEntries(context, 3)
     }
 
@@ -188,82 +171,6 @@ fun SettingsScreen(
                         modifier = Modifier.clickable {
                             // 个别 ROM 没有通知使用权设置页，跳转失败时不要让应用崩溃。
                             runCatching { context.startActivity(NotificationAccess.settingsIntent()) }
-                        },
-                    )
-                    HorizontalDivider()
-                }
-                item(key = "accessibility_access") {
-                    ListItem(
-                        headlineContent = { Text("前台支付识别（读屏）· 实验") },
-                        supportingContent = {
-                            Text(
-                                text = when {
-                                    !accessibilityGranted ->
-                                        "实验功能。多数机型上微信不向无障碍暴露页面文字，开启后也可能读不到，不建议为此开启"
-                                    scanLogReadable ->
-                                        "已开启，且已读到过页面文字"
-                                    else ->
-                                        "已开启，但本机从未读到过页面文字（微信不暴露无障碍内容）。" +
-                                            "建议关闭，改用后台通知 + 首页「+」手动补记"
-                                },
-                                color = when {
-                                    !accessibilityGranted -> MaterialTheme.colorScheme.onSurfaceVariant
-                                    scanLogReadable -> MaterialTheme.colorScheme.primary
-                                    else -> MaterialTheme.colorScheme.error
-                                },
-                            )
-                        },
-                        trailingContent = {
-                            Text(
-                                text = if (accessibilityGranted) "已开启" else "去开启 ›",
-                                style = MaterialTheme.typography.labelLarge,
-                                color = if (accessibilityGranted) {
-                                    MaterialTheme.colorScheme.primary
-                                } else {
-                                    MaterialTheme.colorScheme.onSurfaceVariant
-                                },
-                            )
-                        },
-                        modifier = Modifier.clickable {
-                            runCatching { context.startActivity(AccessibilityAccess.settingsIntent()) }
-                        },
-                    )
-                    HorizontalDivider()
-                }
-                item(key = "accessibility_diag") {
-                    ListItem(
-                        headlineContent = { Text("读屏自检") },
-                        supportingContent = {
-                            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                                Text(
-                                    text = "服务：" + (scanLogLifecycle ?: "从未连接（系统没有绑定本服务）"),
-                                    color = if (scanLogLifecycle == null) {
-                                        MaterialTheme.colorScheme.error
-                                    } else {
-                                        MaterialTheme.colorScheme.onSurfaceVariant
-                                    },
-                                )
-                                Text(
-                                    text = "最近事件：",
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                )
-                                if (scanLogEvents.isEmpty()) {
-                                    Text(
-                                        text = "没有收到任何无障碍事件",
-                                        color = MaterialTheme.colorScheme.error,
-                                    )
-                                } else {
-                                    scanLogEvents.forEach { line ->
-                                        Text(
-                                            text = "· $line",
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        )
-                                    }
-                                }
-                                Text(
-                                    text = "最近支付页：" + (scanLogPayment ?: "没有读到过支付页面"),
-                                )
-                            }
                         },
                     )
                     HorizontalDivider()

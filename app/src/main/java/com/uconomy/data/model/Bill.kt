@@ -39,11 +39,10 @@ data class Bill(
         const val SOURCE_NOTIFICATION = "notification"
 
         /**
-         * 读屏自动录入（前台支付）：微信/支付宝把支付结果页显示在屏幕上时，
-         * 无障碍服务读取页面文本生成待归类账单。
+         * 读屏自动录入（历史数据）。
          *
-         * 与 [SOURCE_NOTIFICATION] 分开存，是为了在排查时能区分「通知抓到的」和「读屏抓到的」，
-         * 也让用户能判断要不要为了前台支付去开无障碍权限。
+         * 曾尝试用无障碍服务读取前台支付页，实测微信不向无障碍暴露页面文本（`roots=3, children=0`），
+         * 该方案已移除。常量保留只为让实验期产生的旧账单继续通过校验、并在列表里显示来源。
          */
         const val SOURCE_ACCESSIBILITY = "accessibility"
 

@@ -53,25 +53,6 @@
             </intent-filter>
         </service>
 
-        <!--
-            读屏服务：微信/支付宝在前台展示「支付成功」页时不会发系统通知，
-            通知监听抓不到；这里读取支付结果页的文本补上这一段。
-            同通知使用权一样，没有 runtime 权限，必须在系统「无障碍」里手动开启。
-            packageNames 在 res/xml/accessibility_service_config.xml 里限定为这两个应用。
-        -->
-        <service
-            android:name=".accessibility.PayPageAccessibilityService"
-            android:exported="true"
-            android:label="@string/accessibility_service_label"
-            android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE">
-            <intent-filter>
-                <action android:name="android.accessibilityservice.AccessibilityService" />
-            </intent-filter>
-            <meta-data
-                android:name="android.accessibilityservice"
-                android:resource="@xml/accessibility_service_config" />
-        </service>
-
         <!-- 每日提醒闹钟落点：只由本应用的 PendingIntent 触发，不对外暴露。 -->
         <receiver
             android:name=".notification.DailyReminderReceiver"

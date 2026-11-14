@@ -43,7 +43,6 @@
 | 区间查询         | 周 / 月 / 年 / 任意区间 / 某一天，全部 `Flow` 自动刷新   |
 | 统计             | 收支合计与结余、饼图分类占比、折线图趋势（自动补齐空桶） |
 | 通知自动记账     | 读取微信/支付宝支付通知 → 生成「待归类」账单（含前台支付）；解析不出金额的落「无法识别」 |
-| 前台支付识别     | （实验）用无障碍服务读取支付结果页；实测微信不暴露页面文本，多数场景读不到，见 13.10 |
 | 每日归类提醒     | 到点若有待归类账单则发一条汇总通知，点击直达待归类页     |
 
 **设计原则**：同一份数据 + 同一组参数 = 确定的结果；后端不格式化金额、不弹提示、不保存展示状态（排序偏好、图表类型都由 UI 决定）。
@@ -166,11 +165,10 @@ class HomeViewModel(private val repo: LedgerRepository) : ViewModel() {
 
 ```
 系统通知 ──▶ notification/UconomyNotificationListenerService ──▶ LedgerRepository.ingestNotification ──▶ DAO
-无障碍事件 ──▶ accessibility/PayPageAccessibilityService ──▶ PayPageParser ──▶ LedgerRepository.add
 AlarmManager ──▶ notification/DailyReminderReceiver ──▶ DailyReminderRunner ──▶ LedgerRepository.pendingBills()
 ```
 
-即：Android 组件层（`notification/`、`accessibility/`）只负责“拿事件、派发、排闹钟”，业务判断全部落在 Repository 与纯函数（`NotificationParser`、`PayPageParser`、`ReminderPlan`）。详见[第 13 章](#13-自动记账通知录入--待归类--每日提醒)。
+即：Android 组件层（`notification/`）只负责“拿事件、派发、排闹钟”，业务判断全部落在 Repository 与纯函数（`NotificationParser`、`ReminderPlan`）。详见[第 13 章](#13-自动记账通知录入--待归类--每日提醒)。
 
 ### 3.2 为什么没有 HTTP / 后端服务
 
@@ -231,16 +229,13 @@ app/src/main/java/com/uconomy/
         └── StatisticsCalculator.kt  # 趋势分桶（纯函数）
 ├── notification/                    # 通知监听与每日提醒（Android 组件层）
 │   ├── UconomyNotificationListenerService.kt  # 监听服务 + NotificationAccess 权限检测
+│   ├── NotificationScanLog.kt      # 通知自检（设置页数据源）
 │   ├── ReminderPlan.kt             # 下次触发时刻/当日去重（纯函数）
 │   ├── ReminderScheduler.kt        # AlarmManager 排闹钟
 │   ├── ReminderNotifier.kt         # 通知渠道与汇总通知
 │   ├── DailyReminderRunner.kt      # 到点编排：重排 → 数账单 → 发通知
 │   ├── DailyReminderReceiver.kt    # 闹钟广播落点
 │   └── BootReceiver.kt             # 开机/更新/改时间/改时区后重排
-├── accessibility/                   # 读屏链路（前台支付）
-│   ├── PayPageAccessibilityService.kt  # 无障碍服务 + AccessibilityAccess 权限检测
-│   ├── PayPageParser.kt            # 窗口文本 → 支付结果（纯函数）
-│   └── PayScanLog.kt               # 自检记录（设置页「读屏自检」的数据源）
 └── ui/                              # Compose 前端（每页 = Screen + ViewModel + Route）
     ├── theme/                       # Material 3 配色与主题
     ├── common/                      # 格式化、MoneyInput、BillRow、DaySectionHeader、分类选择器、饼图/折线图
@@ -268,8 +263,7 @@ app/src/test/java/com/uconomy/
 │   └── NotificationParserTest.kt        # 解析规则
 ├── data/settings/AutoRecordSettingsTest.kt
 ├── notification/ReminderPlanTest.kt
-├── accessibility/PayPageParserTest.kt
-├── accessibility/PayScanLogTest.kt
+├── notification/NotificationScanLogTest.kt
 └── ui/common/
     ├── MoneyInputTest.kt                # 金额输入过滤
     └── FormatTest.kt                    # 金额格式化
@@ -393,7 +387,7 @@ suspend fun purgeResolvedEventsBefore(cutoff: Long): Int  // 清理已处理事�
 
 | 模型       | 字段                                                                      | 说明                                                         |
 | ---------- | ------------------------------------------------------------------------- | ------------------------------------------------------------ |
-| `Bill`     | `id, amount, category, time, isIncome, note, source, status, externalKey, appSource` | 在 3.1.1 基础上增加 `appSource`（wechat / alipay，手动账单为 null）；`source` 增加 `accessibility`（读屏录入） |
+| `Bill`     | `id, amount, category, time, isIncome, note, source, status, externalKey, appSource` | 在 3.1.1 基础上增加 `appSource`（wechat / alipay，手动账单为 null）；`source = accessibility` 仅用于兼容读屏实验期的历史数据 |
 | `Category` | `id, name, isIncome, isPreset, sortOrder, emoji`                          | 在 3.1.2 基础上增加 `emoji`（列表/选择器图标），其余字段不变 |
 | `Summary`  | `income, expense` + 计算属性 `balance`                                    | 结余只由此提供                                               |
 | `Point`    | `periodStart, income, expense`                                            | 折线图时间桶                                                 |
@@ -557,10 +551,10 @@ sealed class UconomyException(message: String) : Exception(message) {
 
 ## 9. 测试
 
-当前 **182 个用例全部通过**（`TimeRangesTest` 15 / `BillValidatorTest` 15 / `StatisticsCalculatorTest` 6 /
+当前 **160 个用例全部通过**（`TimeRangesTest` 15 / `BillValidatorTest` 15 / `StatisticsCalculatorTest` 6 /
 `LedgerRepositoryBillTest` 25 / `LedgerRepositoryCategoryTest` 19 / `LedgerRepositoryIngestTest` 17 /
-`NotificationParserTest` 18 / `PayPageParserTest` 14 / `PayScanLogTest` 8 / `NotificationScanLogTest` 6 /
-`AutoRecordSettingsTest` 9 / `ReminderPlanTest` 14 / `MoneyInputTest` 5 / `FormatTest` 4 / `EditBillViewModelTest` 7），
+`NotificationParserTest` 18 / `NotificationScanLogTest` 6 / `AutoRecordSettingsTest` 9 /
+`ReminderPlanTest` 14 / `MoneyInputTest` 5 / `FormatTest` 4 / `EditBillViewModelTest` 7），
 全部在 JVM 上运行，无需模拟器。
 
 ```bash
@@ -577,7 +571,7 @@ sealed class UconomyException(message: String) : Exception(message) {
 | `LedgerRepositoryCategoryTest` | 预设分类播种、名称校验、重名与保留名、定向隔离、改名同步账单、删除退回待归类、Flow 自动推送                       |
 | `LedgerRepositoryIngestTest`   | 解析成功建 `pending` 账单、重复通知只建一次、10 分钟窗口、`needs_manual`/`ignored` 分支、补录关联、事件清理          |
 | `NotificationParserTest`       | 聊天消息不相关、微信/支付宝文案、标题里的金额、余额/额度干扰项、方向判定、退款类忽略                              |
-| `PayPageParserTest`            | 支付成功页/收款页识别、只有「完成」按钮也能识别、余额不作金额、聊天整句与缺特征不识别、页面指纹稳定                  |
+| `NotificationScanLogTest`      | 通知自检：判定结果映射、最多 10 条、正文截断                                                                      |
 | `AutoRecordSettingsTest`       | 默认值、写入后立即可读、跨实例持久化、时间越界拒绝、监听对象开关、`lastRemindDate` 不污染配置                      |
 | `ReminderPlanTest`             | 今天已过点则排到明天、严格大于当前毫秒、跨天/跨月、夏令时跳变、当日去重键、本地日期格式                            |
 | `MoneyInputTest`               | 金额输入过滤：只留数字与首个小数点、小数最多两位、整数最多九位、允许 `.` 开头/结尾、纯符号归一化为空串            |
@@ -672,19 +666,7 @@ Repository 的 `Flow` 会自动推送变化，**不需要**任何手动刷新回
 
 新增系统事件（如日期变更）要同时改三处：`AndroidManifest.xml` 的 `BootReceiver` intent-filter、`BootReceiver.onReceive` 的 `when`、以及说明文档。
 
-### 10.8 调整读屏规则（前台支付）
-
-只改 `accessibility/PayPageParser.kt`，不要动服务：
-
-1. 成功标题必须是**独立节点**，加到 `SUCCESS_TITLES` / `INCOME_TITLES`（不要改成“包含即命中”，否则聊天内容会被误判）；
-2. 页面特征文案加到 `PAY_CONTEXT`、`RESULT_BUTTONS`、`ORDER_MARKERS` 三者之一；
-3. 金额写法优先改 `NotificationParser` 的金额正则（两条链路共用）；只有“无符号裸数字”才看 `PLAIN_AMOUNT`；
-4. 每次改完在 `PayPageParserTest` 里补一条**真实页面文本**用例，跑 `:app:testDebugUnitTest --tests "*PayPageParserTest"`。
-
-服务侧只有三个可调参数：`MAX_NODES`（遍历上限）、`MIN_SCAN_INTERVAL_MILLIS`（扫描节流）、
-`DEDUPE_WINDOW_MILLIS`（同页面去重窗口）。它们都只影响性能与重复，不影响判定结果。
-
-### 10.9 支持更多通知来源应用
+### 10.8 支持更多通知来源应用
 
 1. `NotificationParser` 加 `PACKAGE_XXX` 常量、`appSourceOf` 分支、`Bill.APP_SOURCE_XXX` 与 `Bill.APP_SOURCES`；
 2. `AutoRecordConfig` 加 `watchXxx` 字段 + `watches()` 分支 + `AutoRecordSettings` 的 getter/setter；
@@ -720,9 +702,6 @@ A：Robolectric 在 JVM 上模拟 Android 运行时，Room 用的是真实 SQLit
 **Q：为什么我付款后没有自动记账？**
 A：先看设置页「通知自检」有没有这条通知。如果有、且显示 `已存在`，是去重键命中（微信复用同一条通知，已修复）；显示 `无法识别` 则是通知文案没被解析，去「无法识别」页补录并把原文反馈。只有完全没有这条通知，才说明通知没到达。完整排查见 13.10。
 
-**Q：为什么要无障碍权限？会不会看到我所有内容？**
-A：原本是为了在前台支付时读取「支付成功」页（那条路通知监听拿不到）。范围被 `res/xml/accessibility_service_config.xml` 的 `packageNames` 限定为微信和支付宝两个包名，服务只读文本节点，不点击、不注入事件，也不上传数据。但实测微信不向无障碍暴露页面内容，所以这项功能已标为实验，不建议为此开启权限——详见 13.10。
-
 **Q：为什么“待归类”和“无法识别”是两个页面？**
 A：`待归类` 里是**已经确定的账单**（有金额、有方向，只差分类）；`无法识别` 里是**通知事件**（有交易特征但金额/方向不成立）。后者不能进 `bills`——账单要求 `amount > 0` 且方向必填，硬塞进去只能靠猜，会污染统计。两者数据源分别是 `pendingBills()` 和 `pendingEvents()`。
 
@@ -750,7 +729,7 @@ A：监听服务的组件一直留在系统里，开关关闭时 `AutoRecordConf
 | 新增记账 | `add_bill?note=&time=&eventId=` | 支出/收入切换、分类网格（含「新增分类」）、自定义分类回填、金额输入过滤、系统日期+时间选择、备注单行 ≤200 字；可带参预填（补录流程用） |
 | 编辑记账 | `edit_bill?billId=`     | 从账单页列表/日历或首页「最近账单」点击条目进入：支出/收入切换（切换清空分类）、分类网格、金额、时间、备注；左下角「删除」二次确认、右下角「确定」；保存/删除后返回，列表由 Flow 自动刷新 |
 | 分类管理 | `categories?isIncome=` | 支出/收入页签、预设分类标「预设分类」且只读、自定义分类标「自定义分类」可改名/换图标/删除；删除提示「账单将变为未归类」          |
-| 设置     | `settings`             | 自动记账分组（总开关、通知使用权状态与跳转、前台支付识别（读屏）状态与跳转、每日提醒开关与时间、监听微信/支付宝）、分类管理、统计页入口 |
+| 设置     | `settings`             | 自动记账分组（总开关、通知使用权状态与跳转、通知自检、每日提醒开关与时间、监听微信/支付宝）、分类管理、统计页入口 |
 | 统计     | `stats`                | 占位页面（下一阶段接入 `categoryAmount` / `trend`）                                                                              |
 
 约定：
@@ -780,22 +759,21 @@ A：监听服务的组件一直留在系统里，开关关闭时 `AutoRecordConf
 | 前台支付时读取「支付成功」页（**实验**：当前微信版本不暴露页面文本，见 13.6 实测结论） | 代替用户点击、跳转或修改对方页面 |
 | 到点提醒还有多少笔待归类 | 逐条推送通知（一天只发一条汇总） |
 
-两条抓取链路的覆盖范围（互补，不是二选一）：
+通知链路的覆盖范围（实测）：
 
-| 场景 | 通知链路（实测可用） | 读屏链路（实测不可用） |
-| --- | --- | --- |
-| 微信/支付宝在后台时支付、收款 | ✅ 有通知 | ❌ 微信不暴露页面文本 |
-| 应用在前台支付 | ✅ 实测会弹通知（横幅、手表同步都能看到） | ❌ `roots=3, children=0`，读不到 |
-| 聊天消息、朋友圈、非支付页面 | ❌ 判定无关 | ❌ 判定为 NotPayPage |
+| 场景 | 结果 |
+| --- | --- |
+| 微信/支付宝在后台时支付、收款 | ✅ 有通知，正常记账 |
+| 应用在前台支付 | ✅ 实测会弹通知（横幅、手表同步都能看到），正常记账 |
+| 聊天消息、朋友圈、非支付页面 | ❌ 判定无关，不落库 |
 
 涉及模块与职责：
 
 | 层 | 文件 | 职责 |
 | --- | --- | --- |
-| 系统接口（通知） | `notification/UconomyNotificationListenerService.kt` | 接收系统通知回调，压平成 `IncomingNotification`，交给数据层 |
-| 系统接口（读屏） | `accessibility/PayPageAccessibilityService.kt` | 读取支付结果页的文本节点，交给 `PayPageParser` |
-| 解析（通知） | `data/repository/NotificationParser.kt` | 纯函数：文本 → `Parsed` / `NeedsManual` / `Ignored` / `NotRelevant` |
-| 解析（读屏） | `accessibility/PayPageParser.kt` | 纯函数：窗口文本列表 → `Payment` / `NotPayPage` |
+| 系统接口 | `notification/UconomyNotificationListenerService.kt` | 接收系统通知回调，压平成 `IncomingNotification`，交给数据层 |
+| 自检 | `notification/NotificationScanLog.kt` | 记录最近 10 条通知与判定结果（设置页「通知自检」） |
+| 解析 | `data/repository/NotificationParser.kt` | 纯函数：文本 → `Parsed` / `NeedsManual` / `Ignored` / `NotRelevant` |
 | 入库 | `data/repository/LedgerRepository.kt`（`ingestNotification` 起） | 时间窗过滤、去重、事务内写事件 + 账单 |
 | 设置 | `data/settings/AutoRecordSettings.kt` | 开关、提醒时间、监听对象、上次提醒日期 |
 | 提醒 | `notification/Reminder*.kt`、`DailyReminder*.kt`、`BootReceiver.kt` | 算时间、排闹钟、发通知、开机重排 |
@@ -933,74 +911,12 @@ DailyReminderRunner.run(now)
 | `UconomyApplication.onCreate` | 冷启动补一次重排（部分 ROM 会拦截开机广播） |
 | `SettingsViewModel.onEvent` | 三个与提醒相关的设置项写完后立刻 `reschedule()`；监听对象开关**不**重排 |
 
-### 13.6 工作流 E：前台支付（读屏，实验功能）
+### 13.6 历史方案：读屏（已移除）
 
-```
-用户在前台完成支付，微信/支付宝展示「支付成功」页
-        │  系统回调（只对 com.tencent.mm / com.eg.android.AlipayGphone）
-        ▼
-PayPageAccessibilityService.onAccessibilityEvent(event)
-        │  ① 总开关 + watches(pkg) 判定（与通知链路同一个开关）
-        │  ② 只处理 WINDOW_STATE_CHANGED / WINDOW_CONTENT_CHANGED；内容变化 500ms 内只扫一次
-        │  ②' 页面切换（STATE_CHANGED）后 400ms 再补扫一次：树渲染完成才有完整文本
-        ▼
-readWindowTexts(pkg)         rootInActiveWindow + 所有 windows，**按包名过滤**，广度优先，最多 200 个节点
-        ▼
-PayPageParser.parse(appSource, texts)
-        │  ③ 必须存在**独立节点**的成功标题（"支付成功"/"付款成功"/"收款到账"…）
-        │  ④ 必须有结果页特征之一：支付方式/商户等上下文、完成/返回按钮、订单号
-        │  ⑤ 金额：先按通知链路规则找 ¥/元 写法，再退回「整节点裸数字」（≤6 位整数）
-        ▼  Payment(amount, isIncome, note, signature)
-        │  ⑥ 同一 signature 3 分钟内只处理一次
-        ▼  IO 协程
-LedgerRepository.add(Bill(source = accessibility, status = pending, externalKey = "a11y:…"))
-        ▼
-待归类页（与通知链路产生的账单完全同构）
-```
-
-| 函数 / 常量 | 作用 / 在工作流中的位置 |
-| --- | --- |
-| `PayPageAccessibilityService.onAccessibilityEvent` | 入口。包名 → `appSource`，再复用 `watches()` 判定，判定通过才读窗口 |
-| `PayPageAccessibilityService.readWindowTexts()` | 广度优先收集 `text` 与 `contentDescription`，`MAX_NODES = 200` 防止长列表卡主线程 |
-| `PayPageParser.parse(appSource, texts)` | 唯一的判定逻辑；返回 `NotPayPage` 时什么也不写 |
-| `PayPageParser.merchantOf(texts)` | 取备注（商户名/昵称）；猜错只影响备注，不影响金额 |
-| `PayPageParser.amountOf(texts, joined)` | 先 `NotificationParser.extractAmount`，再退回裸数字节点 |
-| `DEDUPE_WINDOW_MILLIS`（3 分钟） | 同一页面会被反复回调，靠 `signature = 来源|金额|商户` 挡住重复 |
-| `MIN_SCAN_INTERVAL_MILLIS`（500ms） | 内容变化的最小扫描间隔，避免聊天打字时反复遍历无障碍树 |
-| `AccessibilityAccess.isGranted(context)` | 设置页显示「已开启/去开启」，在 `ON_RESUME` 重查 |
-| `AccessibilityAccess.settingsIntent()` | 跳系统无障碍列表（无法定位到本应用条目） |
-| `PayScanLog` | 三类自检记录：服务连接（`recordLifecycle`）、收到的事件（`recordEvent`，含 `texts=` 数量）、识别到的支付页（`record`）；设置页「读屏自检」直接展示 |
-| `PayPageAccessibilityService.readWindowTexts(pkg)` | 遍历 `rootInActiveWindow` 与 `windows`，**只保留包名等于目标应用的窗口**：不过滤会读到系统状态栏/最近任务/本应用设置页，既误判又违反"只读微信/支付宝"的边界；节点数上限 200 |
-| `FOLLOW_UP_SCAN_DELAY_MILLIS`（400ms） | 页面切换瞬间树还没渲染完（实测只有 3 个节点），延迟补扫一次；与正常回调共用 `scanWindow`，去重规则一致 |
-
-> 为什么生成 `pending` 而不是 `confirmed`：读屏是启发式判定，让它走人工归类等于每位用户确认一次；
-> 判定偏宽也不会污染统计（`pending` 不计入任何报表）。
-
-> 为什么要开 `flagIncludeNotImportantViews` 与 `flagRetrieveInteractiveWindows`（见 `res/xml/accessibility_service_config.xml`）：
-> 微信的不少文本节点默认标记为「对无障碍不重要」，不开第一个会读到空窗口；支付结果页常以对话框/新窗口出现，
-> 不开第二个时 `rootInActiveWindow` 可能只指向底下的聊天页。这两个 flag 只影响「能读到什么」，不影响权限范围（范围由 `packageNames` 限定）。
-
-#### 实测结论：这条链路在微信上不成立（当前版本）
-
-在一台荣耀设备 + 当前微信版本上的实测数据：
-
-| 观测 | 值 |
-| --- | --- |
-| 系统实际生效的 flags | `67` = `RETRIEVE_INTERACTIVE_WINDOWS`(64) + `INCLUDE_NOT_IMPORTANT_VIEWS`(2) + `DEFAULT`(1) |
-| `canRetrieveWindowContent` | `true` |
-| 微信窗口读取结果 | `roots=3, children=0`，`texts=0` |
-| 事件时机 | 多数事件到达时前台已不是微信（`windows=...launcher`） |
-
-即：**微信的窗口能拿到，但整棵树没有任何子节点，也没有文本**。这不是本项目的配置或解析问题
-（flags 已生效、权限已授予、事件也确实到达），而是微信不向无障碍服务暴露页面内容。
-
-因此「前台支付识别」被标为**实验功能**：
-
-- 设置页会如实显示「本机从未读到过页面文字」，并建议改用后台通知 + 首页「+」手动补记；
-- 代码保留：换机型 / 换微信版本 / 换支付宝时可能可用，判定逻辑与诊断能力不受影响；
-- 判断是否可用的唯一依据是 `PayScanLog.hasReadableText`（自检里是否出现过 `texts>0`）。
-
-> 若将来要重做这条路，先确认「微信聊天列表页能否读到 `texts>0`」。读不到就不必再调判定规则。
+早期尝试用无障碍服务读取「支付成功」页，以覆盖"前台支付"场景。实测结论：微信窗口能拿到，
+但整棵树没有子节点与文本（`roots=3, children=0`，`texts=0`），页面内容不进入无障碍树，
+任何判定规则都无数据可读。该方案（服务、解析器、自检、配置、测试）已全部移除，
+**通知链路本身就能覆盖前台支付**，见 [13.10](#1310-曾经漏记的原因已修复并实测通过)。
 
 ### 13.7 状态与不变量（改动时必须保持）
 
@@ -1012,7 +928,6 @@ LedgerRepository.add(Bill(source = accessibility, status = pending, externalKey 
 | 去重键（`notificationKey\|postTime`）唯一 | `UNIQUE(notificationKey)` 索引 | 同一条通知被重复插入；只用 key 会把微信复用通知 id 的新交易误判为重复 |
 | 事件的 `billId` 非空 ⇒ `outcome = parsed` | `linkEventToBill` / `ingestNotification` | 补录后事件仍留在「无法识别」 |
 | 只有 `Parsed` 才写 `bills` | `ingestNotification` | 无金额账单进入统计 |
-| `source = accessibility` 也必须带 `externalKey` | `PayPageAccessibilityService` | 重复扫描同一页面会产生两条账单 |
 | 全局只有一个提醒闹钟 | `ReminderScheduler.REQUEST_CODE` | 多个闹钟 → 一天多条提醒 |
 | 统计只读 `confirmed` | `BillDao` 的查询 | 未归类账单提前计入收支 |
 
@@ -1021,9 +936,7 @@ LedgerRepository.add(Bill(source = accessibility, status = pending, externalKey 
 | 症状 | 先看 |
 | --- | --- |
 | 完全不记账 | 通知使用权是否授予（设置页显示的「通知使用权」状态）→ `watches()` 的两个开关 → 监听服务日志 tag `UconomyNotification` |
-| 前台支付没记上 | 看设置页「读屏自检」：①`服务：` **从未连接** → 系统没绑定服务（覆盖安装/强停后常见，需重新开启）；②有「服务已连接」但 `最近事件` 为空 → 事件没进来（检查 `packageNames` 与系统电池限制）；③事件行里 `texts=-1` → 目标应用的窗口一个都没拿到（此时样本为空是正常的）；`texts=0` → 窗口在但无障碍树没有文字；`texts` 很小（如 3）→ 页面还没渲染完，看 400ms 后的补扫行（`type=-1`）；④`pay=false` 且样本是聊天内容 → 事件来自聊天页，支付页没触发；⑤`最近支付页` 显示「未识别」→ 判定规则不匹配，按样本改 `PayPageParser` |
-| 自检样本里出现「设置」「最近运行的应用」等非微信文字 | 老版本没有按包名过滤窗口；确认 `readWindowTexts(pkg)` 的 `takeIf` 过滤仍在 |
-| 读屏记错金额 | `PayPageParser.amountOf` 的裸数字回退规则；页面若有多个裸数字（数量、时间），优先改文案定位而不是放宽位数 |
+| 前台支付没记上 | 看设置页「通知自检」：①没有这条通知 → 通知没到达（检查通知使用权、应用是否被系统限制）；②`判定无关` → 文本没命中交易关键词；③`无法识别` → 文案解析失败，按自检里的原文补规则；④`已存在` → 去重命中，确认是否同一条通知被重复推送 |
 | 某些交易没记上 | `NotificationParserTest` 里加这条真实文案跑一遍；多半是 `TRANSACTION_KEYWORDS` 没覆盖，或金额写法不匹配 `AMOUNT_WITH_SYMBOL` |
 | 金额记错 | `extractAmount` 的 `AMOUNT_CONTEXT_EXCLUSIONS`（把“余额”之类当成了交易金额） |
 | 收支方向反了 | `detectDirection`：先看文案是否同时含收/支关键词，再看 `STRONG_INCOME_KEYWORDS` |
@@ -1040,12 +953,8 @@ LedgerRepository.add(Bill(source = accessibility, status = pending, externalKey 
 # 授予通知使用权（免去手点系统设置）
 adb shell cmd notification allow_listener com.uconomy/com.uconomy.notification.UconomyNotificationListenerService
 
-# 授予无障碍权限（读屏）；服务名必须与 Manifest 一致
-adb shell settings put secure enabled_accessibility_services com.uconomy/com.uconomy.accessibility.PayPageAccessibilityService
-adb shell settings put secure accessibility_enabled 1
-
-# 读屏链路的调试日志（只在可调试包输出）
-adb logcat -s UconomyAccessibility:D
+# 通知链路的调试日志（只在可调试包输出）
+adb logcat -s UconomyNotification:D
 
 # 查看提醒闹钟是否排上（搜 com.uconomy）
 adb shell dumpsys alarm | Select-String -Pattern "uconomy" -Context 2,2
@@ -1055,7 +964,7 @@ adb shell dumpsys deviceidle force-idle
 adb shell dumpsys deviceidle unforce
 ```
 
-用命令开启无障碍后，系统设置里可能显示为已开启但服务未绑定，重启应用（或重进设置页）触发一次绑定即可。开机广播受系统保护，无法用 `adb shell am broadcast` 伪造，需重启设备验证；应用更新（覆盖安装）等价于 `MY_PACKAGE_REPLACED`。
+开机广播受系统保护，无法用 `adb shell am broadcast` 伪造，需重启设备验证；应用更新（覆盖安装）等价于 `MY_PACKAGE_REPLACED`。
 
 ### 13.10 曾经漏记的原因（已修复并实测通过）
 
@@ -1089,8 +998,8 @@ val dedupeKey = "${incoming.notificationKey}|$postedTime"
 实测推翻了它——前台支付确实会产生系统通知（通知栏横幅、手表同步都能看到）。
 问题不在"有没有通知"，而在去重键与文案解析。
 
-**读屏链路仍然不可用**（与本问题无关）：微信窗口能拿到，但 `roots=3, children=0`、`texts=0`，
-页面内容不进入无障碍树。该项已标为实验，不影响通知链路。
+**读屏方案曾经被尝试过，已移除**（与本问题无关）：微信窗口能拿到，但 `roots=3, children=0`、`texts=0`，
+页面内容不进入无障碍树。相关服务、配置与测试都已删除；通知链路修复后也不再需要它。
 
 **当前仍存在的限制**：
 

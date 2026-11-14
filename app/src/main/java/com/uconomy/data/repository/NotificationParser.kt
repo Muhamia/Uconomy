@@ -122,8 +122,7 @@ object NotificationParser {
      * 按出现位置排序后逐个检查前缀上下文，跳过「余额/额度/尾号」等干扰项；
      * 不使用「取最后一个」之类的猜测，避免把“余额”当成本次交易金额。
      *
-     * 可见性为 internal：读屏链路（`accessibility/PayPageParser`）复用同一套金额规则，
-     * 两条链路对「什么算金额」的判断必须一致。
+     * 可见性为 internal：解析规则的单测与未来的其它文本来源都复用同一套金额规则。
      */
     internal fun extractAmount(text: String): Double? {
         val candidates = buildList {
