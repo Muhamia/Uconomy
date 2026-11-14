@@ -544,20 +544,17 @@ class LedgerRepository internal constructor(
     }
 
     /**
-     * emoji 规范化与校验：去首尾空格后按 Unicode code point 计 1–2 个字符。
+     * 分类图标规范化与校验：必须是**一个** emoji。
      *
-     * 用 codePointCount 而不是 `String.length`：单个 emoji 通常是 2 个 UTF-16 单元，
-     * 带变体选择符时是 3 个单元，但逻辑上仍是 1 个字符。
+     * 判定逻辑全部在 [EmojiIcon]：先按 grapheme cluster 分簇（`👨‍👩‍👧`、`🇨🇳`、`1️⃣` 都算 1 个），
+     * 再查 Unicode 的 Emoji 属性，并对旧系统认不出的新 emoji 用区块兜底。
+     * UI 侧调用同一个函数做实时提示，因此"页面显示合法、保存却报错"不会发生。
      */
-    private fun validateEmoji(raw: String): String {
-        val trimmed = raw.trim()
-        val count = trimmed.codePointCount(0, trimmed.length)
-        if (count !in Category.EMOJI_MIN_LENGTH..Category.EMOJI_MAX_LENGTH) {
-            throw UconomyException.InvalidArgument(
-                "分类图标去首尾空格后必须为 ${Category.EMOJI_MIN_LENGTH}–${Category.EMOJI_MAX_LENGTH} 个字符，实际为「$trimmed」",
-            )
-        }
-        return trimmed
+    private fun validateEmoji(raw: String): String = when (val result = EmojiIcon.parse(raw)) {
+        is EmojiIconResult.Valid -> result.icon
+        else -> throw UconomyException.InvalidArgument(
+            result.errorMessage() ?: "分类图标不合法",
+        )
     }
 
     companion object {

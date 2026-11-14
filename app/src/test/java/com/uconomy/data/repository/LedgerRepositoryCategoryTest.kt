@@ -60,17 +60,54 @@ class LedgerRepositoryCategoryTest : RepositoryTestBase() {
     }
 
     @Test
-    fun `addCategory 的 emoji 必须为 1 到 2 个字符`() = runTest {
+    fun `addCategory 的 emoji 必须是单个 emoji`() = runTest {
+        // 空白
         assertThrowsSuspend(UconomyException.InvalidArgument::class) {
             repo.addCategory("宠物", isIncome = false, emoji = "   ")
         }
+        // 多个 emoji
         assertThrowsSuspend(UconomyException.InvalidArgument::class) {
             repo.addCategory("宠物", isIncome = false, emoji = "🐱🐶🐰")
         }
+        // emoji 夹着文字
+        assertThrowsSuspend(UconomyException.InvalidArgument::class) {
+            repo.addCategory("宠物", isIncome = false, emoji = "🐱宠物")
+        }
+        // 单个但不是 emoji
+        assertThrowsSuspend(UconomyException.InvalidArgument::class) {
+            repo.addCategory("宠物", isIncome = false, emoji = "A")
+        }
 
-        // 🛍️ 是「基础 emoji + 变体选择符」，按 code point 计为 2 个字符，应当合法
+        // 🛍️ 是「基础 emoji + 变体选择符」，仍是 1 个用户感知字符，应当合法
         val id = repo.addCategory("购物袋", isIncome = false, emoji = "🛍️")
         assertTrue(id > 0)
+    }
+
+    @Test
+    fun `addCategory 支持多码点 emoji 序列`() = runTest {
+        // 用户感知的「一个 emoji」可能是 2–7 个码点，按码点计长度会把它们全误杀
+        val family = repo.addCategory("家庭", isIncome = false, emoji = "👨‍👩‍👧")
+        val flag = repo.addCategory("出国", isIncome = false, emoji = "🇨🇳")
+        val keycap = repo.addCategory("第一", isIncome = false, emoji = "1️⃣")
+        val skin = repo.addCategory("健身", isIncome = false, emoji = "👍🏽")
+
+        val emojis = repo.categories(isIncome = false).first().associate { it.id to it.emoji }
+        assertEquals("👨‍👩‍👧", emojis[family])
+        assertEquals("🇨🇳", emojis[flag])
+        assertEquals("1️⃣", emojis[keycap])
+        assertEquals("👍🏽", emojis[skin])
+    }
+
+    @Test
+    fun `updateCategoryEmoji 拒绝非 emoji 的图标`() = runTest {
+        val id = repo.addCategory("宠物", isIncome = false, emoji = "🐱")
+
+        assertThrowsSuspend(UconomyException.InvalidArgument::class) {
+            repo.updateCategoryEmoji(id, "宠物")
+        }
+        // 校验失败不能落库：图标仍是原值
+        val unchanged = repo.categories(isIncome = false).first().first { it.id == id }
+        assertEquals("🐱", unchanged.emoji)
     }
 
     @Test

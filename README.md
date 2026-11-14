@@ -39,8 +39,8 @@
 | ---------------- | -------------------------------------------------------- |
 | 账单增删改查     | 金额、分类、时间、收支方向、备注、来源、状态             |
 | 通知自动录入去重 | `externalKey` 全局唯一，重复推送只保留一条               |
-| 待归类流程       | 通知录入 → `pending` → 用户归类 → `confirmed` → 参与统计 |
-| 分类管理         | 预设与自定义分类一视同仁，均可改名/换图标/删除，变更自动同步账单 |
+| 待归类流程       | 通知录入 → `pending` → 用户归类 → `confirmed` → 参与统计；误读取的条目可整条删除 |
+| 分类管理         | 预设与自定义分类一视同仁，均可改名/换图标/删除，变更自动同步账单；图标可输入任意合法 emoji（不限内置面板） |
 | 区间查询         | 周 / 月 / 年 / 任意区间 / 某一天，全部 `Flow` 自动刷新   |
 | 统计             | 首页展示收支合计与结余、饼图分类占比、折线图趋势（自动补齐空桶）；独立统计页仍为占位 |
 | 通知自动记账     | 读取微信/支付宝支付通知 → 生成「待归类」账单（含前台支付）；解析不出金额的落「无法识别」 |
@@ -176,7 +176,7 @@ AlarmManager ──▶ notification/DailyReminderReceiver ──▶ DailyReminde
 Architecture 文档要求数据层作为「唯一可信数据源（SSOT）」暴露给 UI。记账数据只属于本机用户，没有多端同步需求（设计书未要求联网），因此：
 
 - **没有** REST API、没有服务器、没有鉴权——数据不出设备，天然满足隐私要求；
-- Repository 的公开函数就是"接口契约"，设计书第 3 章定义的签名保持不变。结构性扩展集中在两处：分类图标 `emoji`（`Category.emoji`、`addCategory` / `updateCategoryEmoji`，随数据库 v3 引入）；通知自动记账（`Bill.appSource`、`notification_events` 表、`ingestNotification` 等新函数，见[第 13 章](#13-自动记账通知录入--待归类--每日提醒)）；
+- Repository 的公开函数就是"接口契约"，设计书第 3 章定义的签名保持不变。结构性扩展集中在两处：分类图标 `emoji`（`Category.emoji`、`addCategory` / `updateCategoryEmoji`，随数据库 v3 引入；合法性判定集中在 `EmojiIcon`，与 UI 共用）；通知自动记账（`Bill.appSource`、`notification_events` 表、`ingestNotification` 等新函数，见[第 13 章](#13-自动记账通知录入--待归类--每日提醒)）；
 - 将来若要做云同步，只需在 Repository 下方增加 `RemoteDataSource`，UI 层代码不用改。
 
 ### 3.3 单向数据流（UDF）配合方式
@@ -227,6 +227,7 @@ app/src/main/java/com/uconomy/
         ├── LedgerRepository.kt      # ★ 对外唯一入口（含 ingestNotification）
         ├── NotificationParser.kt    # 通知文本 → 金额/方向（纯函数）
         ├── BillValidator.kt         # 账单校验（纯函数）
+        ├── EmojiIcon.kt             # 分类图标判定：ICU 分簇 + Emoji 属性（用 android.icu）
         └── StatisticsCalculator.kt  # 趋势分桶（纯函数）
 ├── notification/                    # 通知监听与每日提醒（Android 组件层）
 │   ├── UconomyNotificationListenerService.kt  # 监听服务 + NotificationAccess 权限检测
@@ -248,7 +249,7 @@ app/src/main/java/com/uconomy/
     ├── unrecognized/                # 无法识别：补录 / 忽略（无金额的通知事件）
     ├── addbill/                     # 新增记账：收支切换、分类、金额、时间、备注（支持带参预填）
     ├── editbill/                    # 编辑记账：改分类/金额/时间/备注，可直接删除（账单页、首页条目进入）
-    ├── categories/                  # 分类管理：预设与自定义分类均可改名/换图标/删除
+    ├── categories/                  # 分类管理：预设与自定义分类均可改名/换图标/删除，图标支持自定义输入 emoji
     ├── stats/                       # 统计页占位
     └── settings/                    # 设置：自动记账分组、通知自检、每日提醒、分类管理、统计入口
 
@@ -262,6 +263,7 @@ app/src/test/java/com/uconomy/
 │   ├── LedgerRepositoryBillTest.kt
 │   ├── LedgerRepositoryCategoryTest.kt
 │   ├── LedgerRepositoryIngestTest.kt    # ingestNotification 全分支
+│   ├── EmojiIconTest.kt                 # 图标判定（分簇 + Emoji 属性 + 区块兜底）
 │   └── NotificationParserTest.kt        # 解析规则
 ├── data/settings/AutoRecordSettingsTest.kt
 ├── notification/
@@ -342,7 +344,7 @@ suspend fun deleteCategory(id: Long): Int                // 返回变为未归�
 
 - `isPreset` 只表示「首次建库时播种」，不代表只读：预设分类同样可以改名、换图标、删除；
 - 名称去首尾空格后按 Unicode 码点计 1–10 字，同方向内唯一，「未归类」为保留名；
-- `emoji` 去首尾空格后按 Unicode 码点计 1–2 个字符（兼容 `☕`、`🏠`、`✈️`），否则抛 `InvalidArgument`；
+- `emoji` 必须是**一个** emoji（用户可自行输入，不再限于内置面板），判定见 `EmojiIcon`：先按 grapheme cluster 分簇，再查 Unicode 的 `Emoji` 属性，并对旧系统认不出的新 emoji 用 `U+1F000–U+1FAFF` 区块兜底；`👨‍👩‍👧`、`🇨🇳`、`1️⃣`、`👍🏽`、`🏴󠁧󠁢󠁳󠁣󠁴󠁿` 都合法，`A`、`汉`、`★`、`🍜🍔` 抛 `InvalidArgument`；UI 侧调用同一个函数做实时提示（非法时禁用保存按钮），因此不会出现「页面说合法、保存却报错」；
 - 改名：同一事务内更新分类表 + 同步账单的 `category`；
 - 删除：同一事务内把该分类下账单置为 `category = ""`、`status = "pending"`，再删分类；**账单不删除**。
 
@@ -438,7 +440,7 @@ suspend fun purgeResolvedEventsBefore(cutoff: Long): Int  // 清理已处理事�
 | `isIncome`  | INTEGER | NOT NULL | 0 支出 / 1 收入               |
 | `isPreset`  | INTEGER | NOT NULL | 1 表示预设（可改名/换图标/删除，只标记来源） |
 | `sortOrder` | INTEGER | NOT NULL | 小的在前                      |
-| `emoji`     | TEXT    | NOT NULL | 分类图标，1–2 个 Unicode 码点（v3 新增；迁移后先为 `''`，再回填预设图标） |
+| `emoji`     | TEXT    | NOT NULL | 分类图标，单个 emoji（1–16 个码点，如 `👨‍👩‍👧` 5 个、`🏴󠁧󠁢󠁳󠁣󠁴󠁿` 7 个；v3 新增，迁移后先为 `''`，再回填预设图标） |
 
 索引：`UNIQUE(name, isIncome)`（同方向内唯一，跨方向允许同名）、`(isIncome, sortOrder)`（列表查询顺序）。
 
@@ -517,7 +519,7 @@ suspend fun purgeResolvedEventsBefore(cutoff: Long): Int  // 清理已处理事�
 | 名称去空格后按码点计 1–10 字        | `InvalidArgument` |
 | 同方向内不重名                       | `InvalidArgument` |
 | 不能叫「未归类」                     | `InvalidArgument` |
-| `emoji` 去空格后 1–2 个 Unicode 码点 | `InvalidArgument` |
+| `emoji` 不是单个 emoji（空、多枚、夹文字、非 emoji 字符） | `InvalidArgument` |
 | 分类 id 不存在                       | `NotFound`        |
 | 账单分类不存在或方向不匹配           | `InvalidArgument` |
 
@@ -558,14 +560,15 @@ sealed class UconomyException(message: String) : Exception(message) {
 | 只有通知真的发出去才记录 `lastRemindDate`            | 否则用户晚于提醒时间才授权通知权限，会因失败记录错过当天提醒                                          |
 | `lastRemindDate` 不放进 `AutoRecordConfig`           | 它是运行状态而不是用户配置，放进去每次提醒都会触发一次无意义的界面刷新                                |
 | 键盘高度只由 `Scaffold(contentWindowInsets = WindowInsets.safeDrawing)` 计入一次，Manifest 固定 `adjustResize` | `safeDrawing` 已包含 IME 且与系统栏取并集，内容里再 `imePadding()` 会把键盘高度算两遍；不声明 `adjustResize` 时系统可能选 `adjustPan` 把整页上推，造成「过度上滑 + 键盘上方大片空白」 |
+| 分类图标用 grapheme 分簇 + Unicode `Emoji` 属性判定（`EmojiIcon`），不用码点区间 | 一个用户感知的 emoji 可能是 1–8 个码点、且分散在多个区块（`☕` U+2615 与 `🍜` U+1F35C 相隔三万多）：区间判断会拒掉 `☕` `✈` `⭐`，按码点计长会拒掉 `👨‍👩‍👧`。属性表随系统版本冻结，因此对 `U+1F000–U+1FAFF` 整体放行，保证旧系统也能保存新 emoji |
 
 ---
 
 ## 9. 测试
 
-当前 **176 个用例全部通过**（`LedgerRepositoryBillTest` 25 / `LedgerRepositoryCategoryTest` 20 / `NotificationParserTest` 18 /
+当前 **186 个用例全部通过**（`LedgerRepositoryBillTest` 25 / `LedgerRepositoryCategoryTest` 22 / `NotificationParserTest` 18 /
 `LedgerRepositoryIngestTest` 17 / `TimeRangesTest` 15 / `BillValidatorTest` 15 / `ReminderPlanTest` 14 /
-`AutoRecordSettingsTest` 9 / `EditBillViewModelTest` 7 / `MigrationTest` 6 / `StatisticsCalculatorTest` 6 /
+`AutoRecordSettingsTest` 9 / `EmojiIconTest` 8 / `EditBillViewModelTest` 7 / `MigrationTest` 6 / `StatisticsCalculatorTest` 6 /
 `NotificationScanLogTest` 6 / `MoneyInputTest` 5 / `TextInputTest` 5 / `FormatTest` 4 / `HomeViewModelTest` 2 /
 `PendingViewModelTest` 2），
 全部在 JVM 上运行，无需模拟器。
@@ -581,7 +584,8 @@ sealed class UconomyException(message: String) : Exception(message) {
 | `BillValidatorTest`            | 金额四舍五入与合法性、时间、备注长度、source/status 取值、分类与状态一致性、通知必须带 key、add/update 的 id 规则 |
 | `StatisticsCalculatorTest`     | 按日/周/月分桶、空桶补 0、桶起点早于 `range.start`、跨年、四舍五入、区间外数据忽略                                |
 | `LedgerRepositoryBillTest`     | 增删改查、`externalKey` 去重、方向匹配、排序与左闭右开、归类幂等、`summary`/`categoryAmount`/`trend`              |
-| `LedgerRepositoryCategoryTest` | 预设分类播种、名称校验（含 emoji 按码点计长）、重名与保留名、定向隔离、预设分类改名/换图标/删除、改名同步账单、删除退回待归类、Flow 自动推送 |
+| `LedgerRepositoryCategoryTest` | 预设分类播种、名称校验（含 emoji 按码点计长）、重名与保留名、定向隔离、预设分类改名/换图标/删除、改名同步账单、删除退回待归类、Flow 自动推送、多码点 emoji 序列（家庭/旗帜/keycap/肤色）可保存、非 emoji 图标被拒 |
+| `EmojiIconTest`                | 图标判定：单个 emoji 与多码点序列通过、`★`/`A`/`汉`/`§` 被拒、多个 emoji 报数量、空白与控制字符清理、区块兜底放行新 emoji、超长 ZWJ 链被拒 |
 | `LedgerRepositoryIngestTest`   | 解析成功建 `pending` 账单、重复通知只建一次、10 分钟窗口、`needs_manual`/`ignored` 分支、补录关联、事件清理、`notification_events` 与账单同事务 |
 | `NotificationParserTest`       | 聊天消息不相关、微信/支付宝文案、标题里的金额、余额/额度干扰项、方向判定、退款类忽略、多币种与千分位 |
 | `NotificationScanLogTest`      | 自检只留最近 10 条、正文过长截断、各 `IngestResult` 分支的判定文案、处理失败也不丢记录 |
@@ -692,6 +696,21 @@ Repository 的 `Flow` 会自动推送变化，**不需要**任何手动刷新回
 3. `NotificationEventEntity` 的 `appSource` 注释与 `Mappers` 无需改动（按字符串透传）；
 4. 设置页加一个开关项即可，其余流程（去重、待归类、提醒）自动复用。
 
+### 10.9 调整分类图标（emoji）的判定
+
+只改 `data/repository/EmojiIcon.kt`，UI 与 Repository 会一起生效：
+
+| 想改的东西 | 改哪里 |
+| --- | --- |
+| 哪些码点算 emoji | `isEmojiCodePoint`（`UProperty.EMOJI` + `EMOJI_FALLBACK_BLOCKS`） |
+| 序列里允许哪些连接/修饰字符 | `isSequenceGlue`（ZWJ、VS15/16、keycap 组合符、tag 字符） |
+| 单个图标的码点上限 | `EmojiIcon.MAX_CODE_POINTS` |
+| 用户看到的错误文案 | `EmojiIconResult.errorMessage()` |
+
+改完在 `EmojiIconTest` 补一条用例，再跑 `:app:testDebugUnitTest --tests "*EmojiIconTest"`。
+注意：判定依赖 `android.icu`，普通 JVM 单测里没有该实现，因此该测试必须用 `@RunWith(RobolectricTestRunner::class)`。
+放宽判定时记得同步 `LedgerRepositoryCategoryTest` 里「非 emoji 被拒」的用例，否则两处口径会打架。
+
 ---
 
 ## 11. 常见问题
@@ -730,6 +749,12 @@ A：系统没有提供这种 runtime 权限，只能在设置里手动勾选。�
 **Q：为什么关掉自动记账开关后还在监听通知？**
 A：监听服务的组件一直留在系统里，开关关闭时 `AutoRecordConfig.watches()` 返回 false，`onNotificationPosted` 直接跳过。这样重新打开开关不需要用户再去系统设置里授权一次。
 
+**Q：分类图标只能用面板里那 30 个吗？**
+A：不是。`分类管理 → 图标`（或新增分类）的弹窗顶部有输入框，系统键盘的 emoji 面板、从聊天记录里粘贴的 emoji 都能直接用，判定规则见 [7.2](#72-分类规则)；下面那 30 个只是常用捷径。
+
+**Q：为什么有的 emoji 提示“必须是一个 emoji”？**
+A：判定看的是系统的 Unicode 属性表（`android.icu`），而这张表随系统版本冻结——Android 8 只认到 Emoji 9 左右。命中 `U+1F000–U+1FAFF`（图形/旗帜区）的码点已做兜底，2020 年后新增的 emoji 基本都存得进；剩下极少数落在其它区块的新符号（如 `⚧` U+26A7）在旧系统上仍会被拒，升级系统即可。另外 `A`、`汉`、`★` 这类本来就不是 emoji，被拒是预期行为；输入了多个 emoji 时提示的是“只能填一个图标”。
+
 ---
 
 ## 12. 前端页面（Compose UI）
@@ -747,13 +772,15 @@ A：监听服务的组件一直留在系统里，开关关闭时 `AutoRecordConf
 | 无法识别 | `unrecognized`         | 列出 `needs_manual` 事件；「补录」带原文/时间跳新增记账页，保存后 `linkEventToBill`；「忽略」需二次确认（`ignoreEvent`） |
 | 新增记账 | `add_bill?note=&time=&eventId=` | 支出/收入切换、分类网格（含「＋自定义」）、自定义分类回填、金额输入过滤、系统日期+时间选择、备注单行 ≤200 字；可带参预填（补录流程用） |
 | 编辑记账 | `edit_bill?billId=`     | 从账单页列表/日历或首页「最近账单」点击条目直接进入：支出/收入切换（切换清空分类）、分类网格、金额、时间、备注；左下角「删除」二次确认、右下角「确定」；保存/删除后返回，列表由 Flow 自动刷新 |
-| 分类管理 | `categories?isIncome=` | 支出/收入页签、预设分类标「预设分类 · 可编辑」、自定义分类标「自定义分类」，两类都可改名/换图标/删除；删除提示「账单将变为未归类」 |
+| 分类管理 | `categories?isIncome=` | 支出/收入页签、预设分类标「预设分类 · 可编辑」、自定义分类标「自定义分类」，两类都可改名/换图标/删除；改图标弹窗 = 自定义输入框（可输入/粘贴任意 emoji，实时红字提示 +「常用图标」快捷网格，非法时禁用保存）；删除提示「账单将变为未归类」 |
 | 设置     | `settings`             | 自动记账分组（总开关、通知使用权状态与跳转、通知自检、每日提醒开关与时间、监听微信/支付宝）、分类管理、统计页入口 |
 | 统计     | `stats`                | 占位页面（下一阶段接入 `categoryAmount` / `trend`）                                                                              |
 
 约定：
 
 - UI 不直接访问 Room；图标全部来自 `Category.emoji`：分类为空（待归类）显示 🕓 与「未归类」，分类存在但找不到图标时显示 ❓；
+- 图标输入：`分类管理 → 新增分类 / 图标` 弹窗顶部是自定义输入框（系统键盘 emoji 面板、粘贴都可用），下方 30 项「常用图标」只是快捷方式；输入非法时框下红字说明原因（多枚 / 不是 emoji）并禁用保存，判定与 Repository 共用 `EmojiIcon`，不会出现两套规则；
+- 图标渲染：只做 `Text(emoji)`，不打包 emoji 字体。Compose 1.4+ 已内建 emoji2（GMS 设备会自动补新字形），无 GMS 的老系统缺字形时显示豆腐块——数据不受影响，换一个图标即可；
 - 首页左上角汇总卡片上半为「今日」、下半为「本月」（自然月 1 日至月末），两半各含支出 / 收入 / 结余三行，每行都是文字在上、数字在下；
 - 首页分类饼图取可用区域最短边作直径并居中绘制圆环，卡片宽高比变化时仍保持正圆；
 - 首页账单列表不按天分组（只取本月最近 20 条），按天分组与日小计只出现在账单页；

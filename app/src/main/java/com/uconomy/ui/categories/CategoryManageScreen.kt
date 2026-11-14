@@ -18,8 +18,10 @@ import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Add
@@ -56,6 +58,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.uconomy.data.model.Category
+import com.uconomy.data.repository.EmojiIcon
+import com.uconomy.data.repository.EmojiIconResult
 import com.uconomy.data.repository.LedgerRepository
 import com.uconomy.ui.common.takeCodePoints
 
@@ -214,19 +218,37 @@ fun CategoryManageScreen(
     val emojiTarget = state.emojiTarget
     if (emojiTarget != null) {
         var emoji by remember(emojiTarget.id) { mutableStateOf(emojiTarget.emoji) }
+        var input by remember(emojiTarget.id) { mutableStateOf("") }
+        val inputError = emojiInputError(input)
         AlertDialog(
             onDismissRequest = { onEvent(CategoryManageEvent.EmojiDismissed) },
             title = { Text("选择图标") },
             text = {
-                Column {
-                    EmojiGrid(selected = emoji, onSelect = { emoji = it })
+                Column(
+                    modifier = Modifier.verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    EmojiPicker(
+                        selected = emoji,
+                        input = input,
+                        inputError = inputError,
+                        onInputChange = { text ->
+                            input = text
+                            parsedEmoji(text)?.let { emoji = it }
+                        },
+                        onSelect = {
+                            emoji = it
+                            // 手选了快捷项就把输入框清掉，避免"输入框还留着上一个自定义值"的歧义。
+                            input = ""
+                        },
+                    )
                     ErrorText(state.errorMessage)
                 }
             },
             confirmButton = {
                 TextButton(
                     onClick = { onEvent(CategoryManageEvent.EmojiSubmitted(emoji)) },
-                    enabled = emoji.isNotBlank(),
+                    enabled = emoji.isNotBlank() && inputError == null,
                 ) {
                     Text("保存")
                 }
@@ -322,12 +344,17 @@ private fun AddCategoryDialog(
 ) {
     var name by remember { mutableStateOf("") }
     var emoji by remember { mutableStateOf(EmojiPalette.first()) }
+    var input by remember { mutableStateOf("") }
+    val inputError = emojiInputError(input)
 
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text(if (isIncome) "新增收入分类" else "新增支出分类") },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Column(
+                modifier = Modifier.verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
                 OutlinedTextField(
                     value = name,
                     onValueChange = { name = it.takeCodePoints(Category.NAME_MAX_LENGTH) },
@@ -335,19 +362,27 @@ private fun AddCategoryDialog(
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth(),
                 )
-                Text(
-                    text = "选择图标",
-                    style = MaterialTheme.typography.labelLarge,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                EmojiPicker(
+                    selected = emoji,
+                    input = input,
+                    inputError = inputError,
+                    onInputChange = { text ->
+                        input = text
+                        parsedEmoji(text)?.let { emoji = it }
+                    },
+                    onSelect = {
+                        emoji = it
+                        // 手选了快捷项就把输入框清掉，避免"输入框还留着上一个自定义值"的歧义。
+                        input = ""
+                    },
                 )
-                EmojiGrid(selected = emoji, onSelect = { emoji = it })
                 ErrorText(errorMessage)
             }
         },
         confirmButton = {
             TextButton(
                 onClick = { onConfirm(name, emoji) },
-                enabled = name.trim().isNotEmpty(),
+                enabled = name.trim().isNotEmpty() && inputError == null,
             ) {
                 Text("添加")
             }
@@ -359,6 +394,58 @@ private fun AddCategoryDialog(
         },
     )
 }
+
+/**
+ * 图标选择区：自定义输入框 + 当前图标预览 + 常用图标网格。
+ *
+ * 输入框文本与错误状态由调用方持有：确认按钮要按"当前输入是否合法"决定可用性，
+ * 状态留在调用方就不必再想办法把有效性往上传。
+ *
+ * 输入框不拦截任何字符（包括字母、汉字）——判定统一交给 [EmojiIcon]，
+ * 这样用户能看到自己的输入，也能从错误提示里知道错在哪，而不是"打字没反应"。
+ */
+@Composable
+private fun EmojiPicker(
+    selected: String,
+    input: String,
+    inputError: String?,
+    onInputChange: (String) -> Unit,
+    onSelect: (String) -> Unit,
+) {
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        OutlinedTextField(
+            value = input,
+            onValueChange = onInputChange,
+            modifier = Modifier.fillMaxWidth(),
+            label = { Text("自定义图标") },
+            placeholder = { Text("输入或粘贴任意 emoji") },
+            singleLine = true,
+            isError = inputError != null,
+            supportingText = if (inputError != null) {
+                { Text(inputError) }
+            } else {
+                null
+            },
+            trailingIcon = {
+                Text(selected, fontSize = 22.sp)
+            },
+        )
+        Text(
+            text = "常用图标",
+            style = MaterialTheme.typography.labelLarge,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        EmojiGrid(selected = selected, onSelect = onSelect)
+    }
+}
+
+/** 输入框为空时不报错（用户还没开始输入），只有真正非法才给出原因。 */
+private fun emojiInputError(input: String): String? =
+    if (input.isBlank()) null else EmojiIcon.parse(input).errorMessage()
+
+/** 输入合法时的规范化图标；非法或为空返回 null（此时保持上一个合法选中项）。 */
+private fun parsedEmoji(input: String): String? =
+    (EmojiIcon.parse(input) as? EmojiIconResult.Valid)?.icon
 
 @Composable
 private fun ErrorText(message: String?) {
