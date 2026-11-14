@@ -5,11 +5,12 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material3.AlertDialog
@@ -113,6 +114,9 @@ fun EditBillScreen(
             )
         },
         snackbarHost = { SnackbarHost(snackbarHostState) },
+        // 键盘弹起时由 safeDrawing 统一把 IME 高度算进内容区的底部内边距，
+        // 内容里不要再叠 imePadding，否则键盘高度会被计算两遍。
+        contentWindowInsets = WindowInsets.safeDrawing,
     ) { padding ->
         val bill = state.bill
 
@@ -152,8 +156,7 @@ fun EditBillScreen(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(padding)
-                .padding(horizontal = 16.dp)
-                .imePadding(),
+                .padding(horizontal = 16.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
             Spacer(Modifier.height(2.dp))
