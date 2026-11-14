@@ -33,6 +33,13 @@ fun monthOf(anchorMillis: Long): Range = monthOf(anchorMillis, ZoneId.systemDefa
 fun yearOf(anchorMillis: Long): Range = yearOf(anchorMillis, ZoneId.systemDefault())
 
 /**
+ * “某一天”对应的 `[当天 00:00, 次日 00:00)`，供首页「今日」统计与账单页日历选中日使用。
+ *
+ * 设计书 2.9 第 1 项：该函数属于前端依赖的公开契约。
+ */
+fun dayOf(anchorMillis: Long): Range = dayOf(anchorMillis, ZoneId.systemDefault())
+
+/**
  * 包含今天在内的最近 [n] 个自然日：
  * `[今天 00:00 往前推 (n-1) 天, 明天 00:00)`。
  *
@@ -70,9 +77,9 @@ internal fun pastDays(n: Int, now: Long, zone: ZoneId): Range {
 }
 
 /**
- * “某一天”对应的 `[当天 00:00, 次日 00:00)`，供 `billsOfDay` 使用。
+ * “某一天”对应的 `[当天 00:00, 次日 00:00)`。
  *
- * 不对外暴露：设计书只要求 `weekOf/monthOf/yearOf/pastDays` 四个区间构造函数。
+ * 带 [ZoneId] 的重载仅供内部与测试使用；对外契约是上面的 `dayOf(anchorMillis)`。
  */
 internal fun dayOf(dayMillis: Long, zone: ZoneId): Range {
     val date = toLocalDate(dayMillis, zone)

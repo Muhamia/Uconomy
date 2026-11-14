@@ -2,6 +2,7 @@ package com.uconomy.data.model
 
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertThrows
+import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.time.OffsetDateTime
 import java.time.ZoneId
@@ -17,6 +18,23 @@ class TimeRangesTest {
 
     private fun at(isoText: String): Long =
         OffsetDateTime.parse(isoText).toInstant().toEpochMilli()
+
+    @Test
+    fun `dayOf 返回包含该时刻的自然日`() {
+        val range = dayOf(at("2026-11-12T23:59:59+08:00"), zone)
+
+        assertEquals(at("2026-11-12T00:00:00+08:00"), range.start)
+        assertEquals(at("2026-11-13T00:00:00+08:00"), range.end)
+    }
+
+    @Test
+    fun `公开的 dayOf 使用系统时区并返回自然日`() {
+        val now = System.currentTimeMillis()
+        val range = dayOf(now)
+
+        assertTrue(range.contains(now))
+        assertTrue(range.start <= now && now < range.end)
+    }
 
     @Test
     fun `weekOf 从周期中间的任意时刻返回完整自然周`() {

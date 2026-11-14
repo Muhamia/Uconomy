@@ -1,0 +1,108 @@
+package com.uconomy.notification
+
+import android.app.Notification
+import android.content.Context
+import android.content.Intent
+import android.os.Bundle
+import android.service.notification.NotificationListenerService
+import android.service.notification.StatusBarNotification
+import android.util.Log
+import androidx.core.app.NotificationManagerCompat
+import com.uconomy.UconomyApplication
+import com.uconomy.data.model.IncomingNotification
+import com.uconomy.data.repository.NotificationParser
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.launch
+
+/**
+ * 监听微信/支付宝的支付通知，交给数据层生成待分类账单。
+ *
+ * 设计要点：
+ * - **只做提取与转发**：文本解析、去重、落库全部在 `LedgerRepository.ingestNotification`，
+ *   这里不写任何金额/分类判断，避免两处规则不一致。
+ * - **必须在主线程快速返回**：`onNotificationPosted` 由系统在主线程回调，任何 IO 都丢到 [scope]。
+ * - **不注册也不注销组件**：总开关关闭时只跳过处理。组件始终留在系统里，
+ *   否则用户重新打开开关后还得再手动授权一次，体验很差。
+ * - 系统会把通知栏里现存的旧通知回放一次，数据层用 10 分钟窗口挡掉，这里不做判断。
+ */
+class UconomyNotificationListenerService : NotificationListenerService() {
+
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+
+    override fun onNotificationPosted(sbn: StatusBarNotification?) {
+        val incoming = sbn?.toIncoming() ?: return
+        val container = (application as? UconomyApplication)?.container ?: return
+
+        if (!container.autoRecordSettings.current.watches(incoming.packageName)) return
+
+        scope.launch {
+            runCatching { container.ledgerRepository.ingestNotification(incoming) }
+                .onFailure { Log.w(TAG, "处理通知失败：${incoming.notificationKey}", it) }
+        }
+    }
+
+    override fun onDestroy() {
+        scope.cancel()
+        super.onDestroy()
+    }
+
+    private companion object {
+        const val TAG = "UconomyNotification"
+    }
+}
+
+/**
+ * 把系统通知压平成 [IncomingNotification]；不是微信/支付宝的通知返回 null。
+ *
+ * 金额可能出现在标题里（部分版本的支付宝文案是“支付成功 ¥12.34”），
+ * 因此标题与正文都要保留，解析器会把两者拼接后再找金额。
+ */
+private fun StatusBarNotification.toIncoming(): IncomingNotification? {
+    val packageName = packageName ?: return null
+    if (NotificationParser.appSourceOf(packageName) == null) return null
+
+    val extras = notification?.extras ?: return null
+    val title = extras.getCharSequence(Notification.EXTRA_TITLE)?.toString()?.trim().orEmpty()
+    val text = buildText(extras)
+    if (title.isEmpty() && text.isEmpty()) return null
+
+    return IncomingNotification(
+        notificationKey = key,
+        packageName = packageName,
+        title = title,
+        text = text,
+        postedTime = postTime,
+    )
+}
+
+/** 正文可能有 `EXTRA_TEXT`、`EXTRA_BIG_TEXT`、多行 `EXTRA_TEXT_LINES` 三种来源，去重后拼成一行。 */
+private fun buildText(extras: Bundle): String {
+    val parts = buildList {
+        extras.getCharSequence(Notification.EXTRA_TEXT)?.let { add(it.toString()) }
+        extras.getCharSequence(Notification.EXTRA_BIG_TEXT)?.let { add(it.toString()) }
+        extras.getCharSequenceArray(Notification.EXTRA_TEXT_LINES)?.forEach { add(it.toString()) }
+    }
+    return parts
+        .map { it.trim() }
+        .filter { it.isNotEmpty() }
+        .distinct()
+        .joinToString(" ")
+}
+
+/**
+ * 通知使用权（“通知读取”权限）的检测与跳转。
+ *
+ * 这个权限没有 runtime 申请 API，只能在系统设置里手动勾选，因此只能检测 + 引导。
+ * 注意：`Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS` 只能打开总列表，
+ * 无法直接定位到我方条目，文案里要说明“找到 Uconomy 并打开”。
+ */
+object NotificationAccess {
+
+    fun isGranted(context: Context): Boolean =
+        NotificationManagerCompat.getEnabledListenerPackages(context).contains(context.packageName)
+
+    fun settingsIntent(): Intent = Intent(android.provider.Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS)
+}

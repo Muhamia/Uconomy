@@ -86,6 +86,23 @@ interface BillDao {
         pendingStatus: String,
     ): Int
 
+    /**
+     * 撤销归类：把已确认条目退回待分类（分类清空）。
+     *
+     * 只允许 confirmed → pending，已经是 pending 的条目不会被重复处理（幂等）。
+     */
+    @Query(
+        """
+        UPDATE bills SET category = '', status = :pendingStatus
+        WHERE id = :id AND status = :confirmedStatus
+        """,
+    )
+    suspend fun revertToPending(
+        id: Long,
+        confirmedStatus: String,
+        pendingStatus: String,
+    ): Int
+
     // -----------------------------------------------------------------------
     // 统计查询：聚合下推到 SQLite，Kotlin 侧只做四舍五入与排序
     // -----------------------------------------------------------------------

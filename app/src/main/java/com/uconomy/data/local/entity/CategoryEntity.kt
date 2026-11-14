@@ -26,4 +26,5 @@ data class CategoryEntity(
     val isIncome: Boolean,
     val isPreset: Boolean,
     val sortOrder: Int,
+    val emoji: String,
 )

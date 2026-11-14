@@ -5,12 +5,16 @@ import android.database.sqlite.SQLiteConstraintException
 import androidx.room.withTransaction
 import com.uconomy.data.local.UconomyDatabase
 import com.uconomy.data.local.entity.CategoryEntity
+import com.uconomy.data.local.entity.NotificationEventEntity
 import com.uconomy.data.local.toDomain
 import com.uconomy.data.local.toEntity
 import com.uconomy.data.model.Bill
 import com.uconomy.data.model.Category
 import com.uconomy.data.model.Granularity
+import com.uconomy.data.model.IncomingNotification
+import com.uconomy.data.model.IngestResult
 import com.uconomy.data.model.Money
+import com.uconomy.data.model.NotificationEvent
 import com.uconomy.data.model.Point
 import com.uconomy.data.model.Range
 import com.uconomy.data.model.Summary
@@ -41,6 +45,7 @@ class LedgerRepository internal constructor(
 
     private val billDao = database.billDao()
     private val categoryDao = database.categoryDao()
+    private val eventDao = database.notificationEventDao()
 
     // -----------------------------------------------------------------------
     // 3.4 查询
@@ -61,6 +66,24 @@ class LedgerRepository internal constructor(
 
     /** 按 id 查询单条账单，不存在返回 null。 */
     suspend fun billById(id: Long): Bill? = billDao.byId(id)?.toDomain()
+
+    /** 未解析成功的通知事件（「无法识别」页数据源），按通知时间倒序。 */
+    fun pendingEvents(): Flow<List<NotificationEvent>> =
+        eventDao.observeByOutcome(NotificationEvent.OUTCOME_NEEDS_MANUAL)
+            .map { entities -> entities.map { it.toDomain() } }
+
+    /** 某一天（按构造时区）捕获到的通知条数，用于设置页自检。 */
+    fun captureCountOfDay(dayMillis: Long): Flow<Int> {
+        val range = dayOf(dayMillis, zone)
+        return eventDao.observeCountBetween(range.start, range.end)
+    }
+
+    /** 最近一次捕获通知的时间；null 表示从未捕获。设置页用它显示监听是否在工作。 */
+    fun latestCaptureTime(): Flow<Long?> = eventDao.observeLatestPostedTime()
+
+    /** 按 id 读取通知事件，用于「无法识别」页跳转补录时预填原文与时间。 */
+    suspend fun notificationEventById(id: Long): NotificationEvent? =
+        eventDao.byId(id)?.toDomain()
 
     // -----------------------------------------------------------------------
     // 3.3 增、删、改
@@ -128,23 +151,61 @@ class LedgerRepository internal constructor(
     // -----------------------------------------------------------------------
 
     /**
-     * 把待归类条目改为已确认并写入分类。
+     * 把待归类条目改为已确认并写入分类，可选同时修正金额。
+     *
+     * 为什么金额与分类要在**同一个事务**里改：用户在分类页可能改了金额，
+     * 若先单独 update 金额、再 confirm 时因为分类被删而失败，账单会停在
+     * “金额已被改、但仍未归类”的中间态，用户点取消也回不去了。
      *
      * 幂等：对已确认条目调用不会做任何修改；分类必须存在且收支方向与条目一致。
+     *
+     * @param amount 为 null 表示沿用原金额；传入时四舍五入到分并校验必须大于 0。
      */
-    suspend fun confirmBill(id: Long, category: String) {
+    suspend fun confirmBill(id: Long, category: String, amount: Double? = null) {
+        database.withTransaction {
+            val existing = billDao.byId(id)
+                ?: throw UconomyException.NotFound("账单不存在：id=$id")
+            if (existing.status == Bill.STATUS_CONFIRMED) return@withTransaction
+
+            val categoryEntity = categoryDao.byName(category, existing.isIncome)
+                ?: throw UconomyException.InvalidArgument(
+                    "分类「$category」不存在，或与账单的收支方向（isIncome=${existing.isIncome}）不匹配",
+                )
+
+            if (amount != null) {
+                if (!amount.isFinite()) {
+                    throw UconomyException.InvalidArgument("金额必须是有限数字")
+                }
+                val rounded = Money.roundToCents(amount)
+                if (rounded <= 0.0) {
+                    throw UconomyException.InvalidArgument("金额必须大于 0")
+                }
+                if (rounded != existing.amount) {
+                    billDao.update(existing.copy(amount = rounded))
+                }
+            }
+
+            billDao.confirmPending(
+                id = id,
+                category = categoryEntity.name,
+                confirmedStatus = Bill.STATUS_CONFIRMED,
+                pendingStatus = Bill.STATUS_PENDING,
+            )
+        }
+    }
+
+    /**
+     * 撤销归类：把条目的分类清空并退回 `pending`。
+     *
+     * 用于分类页确认后的 Snackbar 撤销。幂等：已经是 `pending` 时不做任何修改。
+     */
+    suspend fun revertToPending(id: Long) {
         val existing = billDao.byId(id)
             ?: throw UconomyException.NotFound("账单不存在：id=$id")
-        if (existing.status == Bill.STATUS_CONFIRMED) return
+        if (existing.status == Bill.STATUS_PENDING) return
 
-        val categoryEntity = categoryDao.byName(category, existing.isIncome)
-            ?: throw UconomyException.InvalidArgument(
-                "分类「$category」不存在，或与账单的收支方向（isIncome=${existing.isIncome}）不匹配",
-            )
-
-        billDao.confirmPending(
+        billDao.revertToPending(
             id = id,
-            category = categoryEntity.name,
             confirmedStatus = Bill.STATUS_CONFIRMED,
             pendingStatus = Bill.STATUS_PENDING,
         )
@@ -159,8 +220,9 @@ class LedgerRepository internal constructor(
         categoryDao.observe(isIncome).map { entities -> entities.map { it.toDomain() } }
 
     /** 新增自定义分类，返回新分类 id。 */
-    suspend fun addCategory(name: String, isIncome: Boolean): Long {
+    suspend fun addCategory(name: String, isIncome: Boolean, emoji: String): Long {
         val trimmed = validateCategoryName(name)
+        val icon = validateEmoji(emoji)
         if (categoryDao.countByName(trimmed, isIncome, excludeId = 0L) > 0) {
             throw UconomyException.InvalidArgument("分类「$trimmed」已存在（同一收支方向内名称必须唯一）")
         }
@@ -172,6 +234,7 @@ class LedgerRepository internal constructor(
                 isIncome = isIncome,
                 isPreset = false,
                 sortOrder = sortOrder,
+                emoji = icon,
             ),
         )
     }
@@ -202,6 +265,21 @@ class LedgerRepository internal constructor(
                 isIncome = existing.isIncome,
             )
         }
+    }
+
+    /**
+     * 修改自定义分类的 emoji。
+     *
+     * 预设分类的图标随建表写入且不可修改，调用时直接抛 [UconomyException.PresetLocked]。
+     */
+    suspend fun updateCategoryEmoji(id: Long, emoji: String) {
+        val icon = validateEmoji(emoji)
+        val existing = categoryDao.byId(id)
+            ?: throw UconomyException.NotFound("分类不存在：id=$id")
+        if (existing.isPreset) {
+            throw UconomyException.PresetLocked("预设分类不可修改图标：${existing.name}")
+        }
+        categoryDao.update(existing.copy(emoji = icon))
     }
 
     /**
@@ -275,6 +353,153 @@ class LedgerRepository internal constructor(
     }
 
     // -----------------------------------------------------------------------
+    // 3.8 通知自动记账
+    // -----------------------------------------------------------------------
+
+    /**
+     * 处理一条来自微信/支付宝的通知。
+     *
+     * 正确性要点：
+     * - 同一 [IncomingNotification.notificationKey] 只生成一次账单。已生成账单后，
+     *   同一通知的后续更新（例如补上“已退款”）只刷新事件文本，**不会**改动或删除已有账单。
+     * - 解析不出金额或收支方向时落入 `needs_manual`，由用户在「无法识别」页补录，
+     *   绝不猜一个数字写进账单。
+     * - 早于 [STALE_NOTIFICATION_WINDOW_MILLIS] 的通知直接丢弃：首次绑定监听服务时，
+     *   系统会回放通知栏里仍然活跃的旧通知，不设阈值会把历史交易拉进来。
+     *
+     * @param now 仅用于测试注入固定时间，生产调用方保持默认值即可。
+     */
+    suspend fun ingestNotification(
+        incoming: IncomingNotification,
+        now: Long = System.currentTimeMillis(),
+    ): IngestResult {
+        val parsed = NotificationParser.parse(incoming.packageName, incoming.title, incoming.text)
+        if (parsed is NotificationParseResult.NotRelevant) return IngestResult.NotRelevant
+
+        val postedTime = incoming.postedTime.takeIf { it > 0 } ?: now
+        if (now - postedTime > STALE_NOTIFICATION_WINDOW_MILLIS) return IngestResult.Stale
+
+        val existing = eventDao.byNotificationKey(incoming.notificationKey)
+        if (existing?.billId != null) {
+            if (existing.title != incoming.title || existing.text != incoming.text) {
+                eventDao.update(existing.copy(title = incoming.title, text = incoming.text))
+            }
+            return IngestResult.Duplicate(existing.billId)
+        }
+
+        val appSource = when (parsed) {
+            is NotificationParseResult.Parsed -> parsed.appSource
+            is NotificationParseResult.NeedsManual -> parsed.appSource
+            is NotificationParseResult.Ignored -> parsed.appSource
+            NotificationParseResult.NotRelevant -> return IngestResult.NotRelevant
+        }
+
+        return database.withTransaction {
+            val outcome = when (parsed) {
+                is NotificationParseResult.Parsed -> NotificationEvent.OUTCOME_PARSED
+                is NotificationParseResult.NeedsManual -> NotificationEvent.OUTCOME_NEEDS_MANUAL
+                is NotificationParseResult.Ignored -> NotificationEvent.OUTCOME_IGNORED
+                NotificationParseResult.NotRelevant -> return@withTransaction IngestResult.NotRelevant
+            }
+            val eventId = upsertEvent(existing, incoming, postedTime, outcome, appSource, now)
+
+            when (parsed) {
+                is NotificationParseResult.Parsed -> {
+                    val billId = add(
+                        Bill(
+                            amount = parsed.amount,
+                            category = "",
+                            time = postedTime,
+                            isIncome = parsed.isIncome,
+                            note = parsed.note,
+                            source = Bill.SOURCE_NOTIFICATION,
+                            status = Bill.STATUS_PENDING,
+                            externalKey = incoming.notificationKey,
+                            appSource = parsed.appSource,
+                        ),
+                    )
+                    // 事件与账单互相关联：事件用于去重与追溯，账单用于统计与归类。
+                    eventDao.byId(eventId)?.let { event ->
+                        if (event.billId != billId) {
+                            eventDao.update(
+                                event.copy(outcome = NotificationEvent.OUTCOME_PARSED, billId = billId),
+                            )
+                        }
+                    }
+                    purgeResolvedEvents(now)
+                    IngestResult.Parsed(eventId, billId)
+                }
+
+                is NotificationParseResult.NeedsManual -> IngestResult.NeedsManual(eventId)
+                is NotificationParseResult.Ignored -> IngestResult.Ignored(eventId)
+                NotificationParseResult.NotRelevant -> IngestResult.NotRelevant
+            }
+        }
+    }
+
+    /** 忽略一条「无法识别」事件；已关联账单的事件不允许忽略。 */
+    suspend fun ignoreEvent(id: Long) {
+        val event = eventDao.byId(id)
+            ?: throw UconomyException.NotFound("通知事件不存在：id=$id")
+        if (event.billId != null) {
+            throw UconomyException.InvalidArgument("事件 $id 已关联账单，不能忽略")
+        }
+        eventDao.updateOutcome(id, NotificationEvent.OUTCOME_IGNORED)
+    }
+
+    /** 手动补录完成后，把事件标记为已解析并关联账单；重复调用无副作用。 */
+    suspend fun linkEventToBill(eventId: Long, billId: Long) {
+        val event = eventDao.byId(eventId)
+            ?: throw UconomyException.NotFound("通知事件不存在：id=$eventId")
+        if (event.billId != null) return
+        eventDao.update(event.copy(outcome = NotificationEvent.OUTCOME_PARSED, billId = billId))
+    }
+
+    /** 删除 [cutoff] 之前已处理的事件，保留 `needs_manual`（用户还没处理）。 */
+    suspend fun purgeResolvedEventsBefore(cutoff: Long): Int =
+        eventDao.deleteResolvedBefore(NotificationEvent.OUTCOME_NEEDS_MANUAL, cutoff)
+
+    private suspend fun upsertEvent(
+        existing: NotificationEventEntity?,
+        incoming: IncomingNotification,
+        postedTime: Long,
+        outcome: String,
+        appSource: String,
+        now: Long,
+    ): Long {
+        if (existing == null) {
+            return eventDao.insert(
+                NotificationEventEntity(
+                    notificationKey = incoming.notificationKey,
+                    appSource = appSource,
+                    packageName = incoming.packageName,
+                    title = incoming.title,
+                    text = incoming.text,
+                    postedTime = postedTime,
+                    outcome = outcome,
+                    billId = null,
+                    createdAt = now,
+                ),
+            )
+        }
+        eventDao.update(
+            existing.copy(
+                appSource = appSource,
+                packageName = incoming.packageName,
+                title = incoming.title,
+                text = incoming.text,
+                postedTime = postedTime,
+                outcome = outcome,
+            ),
+        )
+        return existing.id
+    }
+
+    private suspend fun purgeResolvedEvents(now: Long) {
+        purgeResolvedEventsBefore(now - EVENT_RETENTION_MILLIS)
+    }
+
+    // -----------------------------------------------------------------------
     // 内部校验
     // -----------------------------------------------------------------------
 
@@ -302,7 +527,30 @@ class LedgerRepository internal constructor(
         return trimmed
     }
 
+    /**
+     * emoji 规范化与校验：去首尾空格后按 Unicode code point 计 1–2 个字符。
+     *
+     * 用 codePointCount 而不是 `String.length`：单个 emoji 通常是 2 个 UTF-16 单元，
+     * 带变体选择符时是 3 个单元，但逻辑上仍是 1 个字符。
+     */
+    private fun validateEmoji(raw: String): String {
+        val trimmed = raw.trim()
+        val count = trimmed.codePointCount(0, trimmed.length)
+        if (count !in Category.EMOJI_MIN_LENGTH..Category.EMOJI_MAX_LENGTH) {
+            throw UconomyException.InvalidArgument(
+                "分类图标去首尾空格后必须为 ${Category.EMOJI_MIN_LENGTH}–${Category.EMOJI_MAX_LENGTH} 个字符，实际为「$trimmed」",
+            )
+        }
+        return trimmed
+    }
+
     companion object {
+        /** 通知超过该窗口即视为历史回放，不记账（10 分钟）。 */
+        private const val STALE_NOTIFICATION_WINDOW_MILLIS = 10L * 60 * 1000
+
+        /** 已处理事件的保留时长（30 天）。 */
+        private const val EVENT_RETENTION_MILLIS = 30L * 24 * 60 * 60 * 1000
+
         /** 便捷入口：用默认数据库构建 Repository。 */
         fun create(context: Context): LedgerRepository =
             LedgerRepository(UconomyDatabase.build(context))

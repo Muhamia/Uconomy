@@ -26,5 +26,8 @@ class UconomyApplication : Application() {
     override fun onCreate() {
         super.onCreate()
         container = AppContainer(this)
+        // 冷启动时补一次重排：用户可能强停过程序、或系统清理过闹钟，
+        // 而开机广播不一定会再来（部分 ROM 会拦截）。这里幂等，重复设同一时刻无副作用。
+        container.reminderScheduler.reschedule()
     }
 }

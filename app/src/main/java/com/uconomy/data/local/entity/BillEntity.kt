@@ -32,4 +32,6 @@ data class BillEntity(
     val source: String,
     val status: String,
     val externalKey: String?,
+    /** 通知来源：wechat / alipay；手动录入为 null（随 v3 迁移新增）。 */
+    val appSource: String? = null,
 )

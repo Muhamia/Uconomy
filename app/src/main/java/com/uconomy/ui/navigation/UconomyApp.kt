@@ -1,0 +1,386 @@
+package com.uconomy.ui.navigation
+
+import android.net.Uri
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.material3.Badge
+import androidx.compose.material3.DrawerValue
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalDrawerSheet
+import androidx.compose.material3.ModalNavigationDrawer
+import androidx.compose.material3.NavigationDrawerItem
+import androidx.compose.material3.Text
+import androidx.compose.material3.rememberDrawerState
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.compose.dropUnlessResumed
+import androidx.navigation.NavGraph.Companion.findStartDestination
+import androidx.navigation.NavHostController
+import androidx.navigation.NavType
+import androidx.navigation.compose.NavHost
+import androidx.navigation.compose.composable
+import androidx.navigation.compose.currentBackStackEntryAsState
+import androidx.navigation.compose.rememberNavController
+import androidx.navigation.navArgument
+import com.uconomy.data.repository.LedgerRepository
+import com.uconomy.data.settings.AutoRecordSettings
+import com.uconomy.notification.ReminderScheduler
+import com.uconomy.ui.addbill.AddBillRoute
+import com.uconomy.ui.bills.BillsRoute
+import com.uconomy.ui.categories.CategoriesRoute
+import com.uconomy.ui.classify.ClassifyRoute
+import com.uconomy.ui.home.HomeRoute
+import com.uconomy.ui.pending.PendingRoute
+import com.uconomy.ui.settings.SettingsRoute
+import com.uconomy.ui.stats.StatsScreen
+import com.uconomy.ui.unrecognized.UnrecognizedRoute
+import kotlinx.coroutines.flow.filter
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
+
+object Routes {
+    const val HOME = "home"
+    const val BILLS = "bills"
+    const val PENDING = "pending"
+    const val SETTINGS = "settings"
+    const val STATS = "stats"
+
+    /** 新增/补录记账。note 用于「无法识别」页补录时预填通知原文。 */
+    const val ADD_BILL = "add_bill?note={note}&time={time}&eventId={eventId}"
+    const val CATEGORIES = "categories?isIncome={isIncome}"
+    const val CLASSIFY = "classify?billId={billId}"
+    const val UNRECOGNIZED = "unrecognized"
+
+    const val ARG_IS_INCOME = "isIncome"
+    const val ARG_NOTE = "note"
+    const val ARG_TIME = "time"
+    const val ARG_EVENT_ID = "eventId"
+    const val ARG_BILL_ID = "billId"
+
+    fun categories(isIncome: Boolean): String = "categories?isIncome=$isIncome"
+
+    fun addBill(note: String = "", time: Long = 0L, eventId: Long = 0L): String =
+        // 备注里可能出现 &、#、换行等字符，必须编码后再拼进路由，否则参数会被截断。
+        "add_bill?note=${Uri.encode(note)}&time=$time&eventId=$eventId"
+
+    fun classify(billId: Long): String = "classify?billId=$billId"
+}
+
+/** 新增记账页从分类管理页接收「刚创建的分类名」的 SavedStateHandle key。 */
+const val CREATED_CATEGORY_KEY = "created_category"
+
+/** 分类页完成后回传给待归类页的结果 key（用于 Snackbar 与撤销）。 */
+const val CLASSIFIED_BILL_ID_KEY = "classified_bill_id"
+const val CLASSIFIED_CATEGORY_KEY = "classified_category"
+
+private data class DrawerDestination(val route: String, val label: String)
+
+private val drawerDestinations = listOf(
+    DrawerDestination(Routes.HOME, "首页"),
+    DrawerDestination(Routes.BILLS, "账单"),
+    DrawerDestination(Routes.PENDING, "待归类"),
+    DrawerDestination(Routes.SETTINGS, "设置"),
+)
+
+private val topLevelRoutes = drawerDestinations.map { it.route }.toSet()
+
+/**
+ * 只在当前页面处于 RESUMED 时才执行返回。
+ *
+ * 页面退场动画期间，旧页面的返回按钮仍可能收到点击；连续调用
+ * `popBackStack()` 会把起始页一起弹出，NavHost 没有可渲染的目标，表现为白屏。
+ * 注意必须在 `composable { }` 内调用，这样 [dropUnlessResumed] 取到的是
+ * 该页面的 NavBackStackEntry 生命周期。
+ */
+@Composable
+private fun safeBack(navController: NavHostController): () -> Unit =
+    dropUnlessResumed { navController.popBackStack() }
+
+/**
+ * 应用导航根：抽屉 + NavHost。
+ *
+ * Activity 只负责注入 [LedgerRepository] 与自动记账设置，页面之间的跳转、抽屉状态都收在这里。
+ */
+@Composable
+fun UconomyApp(
+    repository: LedgerRepository,
+    autoRecordSettings: AutoRecordSettings,
+    reminderScheduler: ReminderScheduler,
+    // 从提醒通知点进来时的目标路由；null 表示正常启动。
+    startRoute: String? = null,
+    onStartRouteConsumed: () -> Unit = {},
+) {
+    val navController = rememberNavController()
+    val drawerState = rememberDrawerState(initialValue = DrawerValue.Closed)
+    val backStackEntry by navController.currentBackStackEntryAsState()
+    val currentRoute = backStackEntry?.destination?.route
+    val scope = rememberCoroutineScope()
+
+    // 抽屉角标要跟着待归类列表实时变化，所以直接订阅 Flow，不额外包一层 ViewModel。
+    val pendingBills by remember(repository) { repository.pendingBills() }
+        .collectAsStateWithLifecycle(initialValue = emptyList())
+    val pendingBillCount = pendingBills.size
+
+    // 通知点击直达目标页：用 navigate 而不是改 startDestination，
+    // 这样返回栈里仍有首页，用户按返回是回首页而不是直接退出。
+    LaunchedEffect(startRoute) {
+        val route = startRoute ?: return@LaunchedEffect
+        navController.navigate(route) { launchSingleTop = true }
+        onStartRouteConsumed()
+    }
+
+    // 点击菜单时只登记「想打开抽屉」，真正开抽屉放到当前页面 RESUMED 之后。
+    var drawerOpenPending by remember { mutableStateOf(false) }
+
+    LaunchedEffect(navController) {
+        snapshotFlow { drawerOpenPending }
+            .filter { it }
+            .collect {
+                // 页面刚返回、NavHost 转场还没结束时调用 drawerState.open()，
+                // 会取消抽屉正在进行的动画，布局停在半途，表现为白屏。
+                // 等当前页面真正 RESUMED（转场结束）后再打开。
+                navController.currentBackStackEntryFlow
+                    .first()
+                    .lifecycle
+                    .currentStateFlow
+                    .first { it == Lifecycle.State.RESUMED }
+                drawerOpenPending = false
+                // 动画可能被手势等新的抽屉操作取消，放在独立协程里，
+                // 避免 CancellationException 结束上面的收集循环。
+                scope.launch { drawerState.open() }
+            }
+    }
+
+    val openDrawer: () -> Unit = {
+        if (drawerState.currentValue == DrawerValue.Closed &&
+            drawerState.targetValue == DrawerValue.Closed
+        ) {
+            drawerOpenPending = true
+        }
+    }
+    val navigateToTopLevel: (String) -> Unit = { route ->
+        scope.launch {
+            drawerState.close()
+            navController.navigate(route) {
+                popUpTo(navController.graph.findStartDestination().id) { saveState = true }
+                launchSingleTop = true
+                restoreState = true
+            }
+        }
+    }
+
+    ModalNavigationDrawer(
+        drawerState = drawerState,
+        gesturesEnabled = currentRoute in topLevelRoutes,
+        drawerContent = {
+            ModalDrawerSheet {
+                Spacer(Modifier.height(24.dp))
+                Text(
+                    text = "Uconomy",
+                    style = MaterialTheme.typography.titleLarge,
+                    modifier = Modifier.padding(horizontal = 24.dp, vertical = 8.dp),
+                )
+                Text(
+                    text = "简单记账，心里有数",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(horizontal = 24.dp, vertical = 4.dp),
+                )
+                Spacer(Modifier.height(12.dp))
+                drawerDestinations.forEach { destination ->
+                    val pendingCount = if (destination.route == Routes.PENDING) {
+                        pendingBillCount
+                    } else {
+                        0
+                    }
+                    NavigationDrawerItem(
+                        label = { Text(destination.label) },
+                        selected = currentRoute == destination.route,
+                        onClick = { navigateToTopLevel(destination.route) },
+                        // 待归类条数直接标在抽屉上：自动记账是后台产生的，
+                        // 用户不主动进来就不知道有东西待处理。
+                        badge = if (pendingCount > 0) {
+                            { Badge { Text(pendingCount.toString()) } }
+                        } else {
+                            null
+                        },
+                        modifier = Modifier.padding(horizontal = 12.dp),
+                    )
+                }
+            }
+        },
+    ) {
+        NavHost(
+            navController = navController,
+            startDestination = Routes.HOME,
+            modifier = Modifier.fillMaxSize(),
+        ) {
+            composable(Routes.HOME) {
+                HomeRoute(
+                    repository = repository,
+                    onMenuClick = openDrawer,
+                    onNavigateToAddBill = { navController.navigate(Routes.addBill()) },
+                )
+            }
+            composable(Routes.BILLS) {
+                BillsRoute(
+                    repository = repository,
+                    onMenuClick = openDrawer,
+                    onNavigateToAddBill = { navController.navigate(Routes.addBill()) },
+                )
+            }
+            composable(Routes.PENDING) { entry ->
+                // 分类页压在待归类页之上，完成后把结果写回本页的 SavedStateHandle，
+                // 这样待归类页能在恢复时立刻弹出「已归类 / 撤销」。
+                val classifiedBillId by entry.savedStateHandle
+                    .getStateFlow<Long?>(CLASSIFIED_BILL_ID_KEY, null)
+                    .collectAsStateWithLifecycle()
+                val classifiedCategory by entry.savedStateHandle
+                    .getStateFlow<String?>(CLASSIFIED_CATEGORY_KEY, null)
+                    .collectAsStateWithLifecycle()
+                PendingRoute(
+                    repository = repository,
+                    onMenuClick = openDrawer,
+                    onNavigateToClassify = { billId ->
+                        navController.navigate(Routes.classify(billId))
+                    },
+                    onNavigateToUnrecognized = { navController.navigate(Routes.UNRECOGNIZED) },
+                    classifiedBillId = classifiedBillId,
+                    classifiedCategory = classifiedCategory,
+                    onClassifiedConsumed = {
+                        entry.savedStateHandle[CLASSIFIED_BILL_ID_KEY] = null
+                        entry.savedStateHandle[CLASSIFIED_CATEGORY_KEY] = null
+                    },
+                )
+            }
+            composable(
+                route = Routes.CLASSIFY,
+                arguments = listOf(
+                    navArgument(Routes.ARG_BILL_ID) {
+                        type = NavType.LongType
+                        defaultValue = 0L
+                    },
+                ),
+            ) { entry ->
+                ClassifyRoute(
+                    repository = repository,
+                    billId = entry.arguments?.getLong(Routes.ARG_BILL_ID) ?: 0L,
+                    onBack = safeBack(navController),
+                    onClassified = { billId, categoryName ->
+                        val previous = navController.previousBackStackEntry
+                        if (previous?.destination?.route == Routes.PENDING) {
+                            previous.savedStateHandle[CLASSIFIED_BILL_ID_KEY] = billId
+                            previous.savedStateHandle[CLASSIFIED_CATEGORY_KEY] = categoryName
+                        }
+                        navController.popBackStack()
+                    },
+                    onNavigateToCategories = { isIncome ->
+                        navController.navigate(Routes.categories(isIncome))
+                    },
+                )
+            }
+            composable(Routes.UNRECOGNIZED) {
+                UnrecognizedRoute(
+                    repository = repository,
+                    onBack = safeBack(navController),
+                    onManualEntry = { event ->
+                        // 补录走新增记账页：只有那里同时具备金额、分类、时间三个输入，
+                        // 事件原文与通知时间预填，保存后由 AddBillViewModel 回写事件状态。
+                        navController.navigate(
+                            Routes.addBill(
+                                note = event.text.ifBlank { event.title },
+                                time = event.postedTime,
+                                eventId = event.id,
+                            ),
+                        )
+                    },
+                )
+            }
+            composable(Routes.SETTINGS) {
+                SettingsRoute(
+                    repository = repository,
+                    autoRecordSettings = autoRecordSettings,
+                    reminderScheduler = reminderScheduler,
+                    onMenuClick = openDrawer,
+                    onNavigateToCategories = {
+                        navController.navigate(Routes.categories(isIncome = false))
+                    },
+                    onNavigateToStats = { navController.navigate(Routes.STATS) },
+                )
+            }
+            composable(Routes.STATS) {
+                StatsScreen(onBack = safeBack(navController))
+            }
+            composable(
+                route = Routes.ADD_BILL,
+                arguments = listOf(
+                    navArgument(Routes.ARG_NOTE) {
+                        type = NavType.StringType
+                        defaultValue = ""
+                    },
+                    navArgument(Routes.ARG_TIME) {
+                        type = NavType.LongType
+                        defaultValue = 0L
+                    },
+                    navArgument(Routes.ARG_EVENT_ID) {
+                        type = NavType.LongType
+                        defaultValue = 0L
+                    },
+                ),
+            ) { entry ->
+                val createdCategory by entry.savedStateHandle
+                    .getStateFlow<String?>(CREATED_CATEGORY_KEY, null)
+                    .collectAsStateWithLifecycle()
+                AddBillRoute(
+                    repository = repository,
+                    createdCategoryName = createdCategory,
+                    onCreatedCategoryConsumed = {
+                        entry.savedStateHandle[CREATED_CATEGORY_KEY] = null
+                    },
+                    onBack = safeBack(navController),
+                    onNavigateToCategories = { isIncome ->
+                        navController.navigate(Routes.categories(isIncome))
+                    },
+                    // 补录场景才有值；普通新增记账保持空备注、当前时间。
+                    initialNote = entry.arguments?.getString(Routes.ARG_NOTE).orEmpty(),
+                    initialTime = entry.arguments?.getLong(Routes.ARG_TIME) ?: 0L,
+                    linkedEventId = entry.arguments?.getLong(Routes.ARG_EVENT_ID) ?: 0L,
+                )
+            }
+            composable(
+                route = Routes.CATEGORIES,
+                arguments = listOf(
+                    navArgument(Routes.ARG_IS_INCOME) {
+                        type = NavType.BoolType
+                        defaultValue = false
+                    },
+                ),
+            ) { entry ->
+                val initialIsIncome = entry.arguments?.getBoolean(Routes.ARG_IS_INCOME) ?: false
+                CategoriesRoute(
+                    repository = repository,
+                    initialIsIncome = initialIsIncome,
+                    onBack = safeBack(navController),
+                    onCategoryCreated = { name ->
+                        val previous = navController.previousBackStackEntry
+                        if (previous?.destination?.route == Routes.ADD_BILL) {
+                            previous.savedStateHandle[CREATED_CATEGORY_KEY] = name
+                        }
+                    },
+                )
+            }
+        }
+    }
+}

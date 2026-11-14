@@ -1,0 +1,38 @@
+[
+  {
+    "id": "db5e2467e93943c39afed6bb8c7a031b",
+    "userID": "MHMDMM",
+    "domainID": "MHMDMM",
+    "type": "Language preference",
+    "content": "Prefers interacting in Chinese.",
+    "remark": "new",
+    "namespace": "DevMate",
+    "createTime": "2026-11-13T07:16:45.968Z",
+    "updateTime": "2026-11-13T07:16:45.968Z",
+    "isDeleted": false
+  },
+  {
+    "id": "6b944f434bab49d8a63f2e759c767820",
+    "userID": "MHMDMM",
+    "domainID": "MHMDMM",
+    "type": "Naming convention",
+    "content": "Prefers renaming the preset category '其他' to '快递' and removing '其他', since categories can be customized.",
+    "remark": "new",
+    "namespace": "DevMate",
+    "createTime": "2026-11-13T07:16:45.975Z",
+    "updateTime": "2026-11-13T07:16:45.975Z",
+    "isDeleted": false
+  },
+  {
+    "id": "8a11d22f821644d284b88a45861e8e01",
+    "userID": "MHMDMM",
+    "domainID": "MHMDMM",
+    "type": "Explanation preference",
+    "content": "Wants explanations for implementation/design decisions, such as asking why a new renamePreset is needed.",
+    "remark": "new",
+    "namespace": "DevMate",
+    "createTime": "2026-11-13T07:16:45.976Z",
+    "updateTime": "2026-11-13T07:16:45.976Z",
+    "isDeleted": false
+  }
+]

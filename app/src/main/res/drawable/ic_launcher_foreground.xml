@@ -1,0 +1,37 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+    自适应图标 —— 前景层：钱包轮廓 + ¥ 符号
+    坐标系 108 x 108 dp，内容全部收在中间直径 66dp 的安全圆内，
+    因此无论系统用圆形、圆角方形还是水滴形遮罩，图案都不会被裁掉。
+    深绿 #2E6B4F 取自主题 primary，与浅绿背景对比清晰。
+-->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+
+    <!-- 钱包主体：居中偏宽的圆角矩形（x 30~78，y 35~74，圆角 10.5） -->
+    <path
+        android:fillColor="#2E6B4F"
+        android:pathData="M40.5,35h27a10.5,10.5 0 0 1 10.5,10.5v18a10.5,10.5 0 0 1 -10.5,10.5h-27a10.5,10.5 0 0 1 -10.5,-10.5v-18a10.5,10.5 0 0 1 10.5,-10.5z" />
+
+    <!-- 右侧按扣凸起：从主体右缘伸出的小胶囊，让外形一眼是“钱包”而不是卡片/信封 -->
+    <path
+        android:fillColor="#2E6B4F"
+        android:pathData="M74,51.5h3.5a4,4 0 0 1 4,4v3a4,4 0 0 1 -4,4h-3.5z" />
+
+    <!-- 钱包盖口线：一道微微上拱的浅绿横线，用来点明“钱包”结构 -->
+    <path
+        android:strokeColor="#B1F0CC"
+        android:strokeWidth="3.4"
+        android:strokeLineCap="round"
+        android:pathData="M34,48 Q54,42.5 74,48" />
+
+    <!-- ¥ 符号：两条斜线 + 竖线 + 两道横线，全部用描边绘制，不依赖字体 -->
+    <path
+        android:strokeColor="#B1F0CC"
+        android:strokeWidth="3.4"
+        android:strokeLineCap="round"
+        android:pathData="M46,53 L54,60.5 M62,53 L54,60.5 M54,60.5 V69.5 M47.5,63 H60.5 M47.5,68.5 H60.5" />
+</vector>

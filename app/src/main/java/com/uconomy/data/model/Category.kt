@@ -12,6 +12,7 @@ data class Category(
     val isIncome: Boolean,
     val isPreset: Boolean,
     val sortOrder: Int = 0,
+    val emoji: String,
 ) {
     companion object {
         /** 保留名称，禁止用户创建；分类被删除后账单的归属即表现为该名称（由 UI 展示）。 */
@@ -20,5 +21,9 @@ data class Category(
         /** 名称去首尾空格后的长度范围。 */
         const val NAME_MIN_LENGTH = 1
         const val NAME_MAX_LENGTH = 10
+
+        /** emoji 去首尾空格后按 Unicode code point 计的长度范围（单个 emoji 或 emoji + 变体选择符）。 */
+        const val EMOJI_MIN_LENGTH = 1
+        const val EMOJI_MAX_LENGTH = 2
     }
 }

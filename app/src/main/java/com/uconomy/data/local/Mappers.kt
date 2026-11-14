@@ -2,8 +2,10 @@ package com.uconomy.data.local
 
 import com.uconomy.data.local.entity.BillEntity
 import com.uconomy.data.local.entity.CategoryEntity
+import com.uconomy.data.local.entity.NotificationEventEntity
 import com.uconomy.data.model.Bill
 import com.uconomy.data.model.Category
+import com.uconomy.data.model.NotificationEvent
 
 /**
  * Entity ↔ 领域模型 的相互转换。
@@ -21,6 +23,7 @@ internal fun BillEntity.toDomain(): Bill = Bill(
     source = source,
     status = status,
     externalKey = externalKey,
+    appSource = appSource,
 )
 
 internal fun Bill.toEntity(): BillEntity = BillEntity(
@@ -33,6 +36,7 @@ internal fun Bill.toEntity(): BillEntity = BillEntity(
     source = source,
     status = status,
     externalKey = externalKey,
+    appSource = appSource,
 )
 
 internal fun CategoryEntity.toDomain(): Category = Category(
@@ -41,4 +45,18 @@ internal fun CategoryEntity.toDomain(): Category = Category(
     isIncome = isIncome,
     isPreset = isPreset,
     sortOrder = sortOrder,
+    emoji = emoji,
+)
+
+internal fun NotificationEventEntity.toDomain(): NotificationEvent = NotificationEvent(
+    id = id,
+    notificationKey = notificationKey,
+    appSource = appSource,
+    packageName = packageName,
+    title = title,
+    text = text,
+    postedTime = postedTime,
+    outcome = outcome,
+    billId = billId,
+    createdAt = createdAt,
 )

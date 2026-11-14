@@ -2,13 +2,78 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
 
     <!--
-        本模块只提供数据层（Room + Repository），不含任何 UI。
-        因此没有 Activity，也不需要网络权限：所有读写都在本地数据库完成（离线优先）。
+        数据层（Room + Repository）保持离线优先，不申请网络权限。
+        UI 层从 MainActivity 进入，Repository 由 UconomyApplication.container 注入。
     -->
+
+    <!-- 每日归类提醒：Android 13+ 发通知需要用户授予，设置页会在关闭时提示。 -->
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+
+    <!--
+        精确闹钟：Android 12+ 是特殊权限，Android 14 起默认不授予。
+        拿不到时 ReminderScheduler 会降级成 setAndAllowWhileIdle，只延后不丢失，
+        所以不申请仅闹钟类应用可用的 USE_EXACT_ALARM。
+    -->
+    <uses-permission android:name="android.permission.SCHEDULE_EXACT_ALARM" />
+
+    <!-- 重启后重新排闹钟：AlarmManager 的闹钟在重启后会全部清空。 -->
+    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
     <application
         android:name=".UconomyApplication"
         android:allowBackup="true"
+        android:icon="@mipmap/ic_launcher"
         android:label="Uconomy"
-        android:supportsRtl="true" />
+        android:roundIcon="@mipmap/ic_launcher_round"
+        android:supportsRtl="true">
+
+        <activity
+            android:name=".MainActivity"
+            android:exported="true"
+            android:label="Uconomy"
+            android:screenOrientation="portrait"
+            android:theme="@android:style/Theme.Material.Light.NoActionBar">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity>
+
+        <!--
+            通知监听服务：微信/支付宝的支付成功通知在这里被读取，转成待分类账单。
+            没有 runtime 权限可申请，用户必须在系统「通知使用权」里手动开启 Uconomy。
+            android:exported 必须为 true，否则系统无法绑定；绑定权限由系统签名级权限兜底。
+        -->
+        <service
+            android:name=".notification.UconomyNotificationListenerService"
+            android:exported="true"
+            android:label="Uconomy"
+            android:permission="android.permission.BIND_NOTIFICATION_LISTENER_SERVICE">
+            <intent-filter>
+                <action android:name="android.service.notification.NotificationListenerService" />
+            </intent-filter>
+        </service>
+
+        <!-- 每日提醒闹钟落点：只由本应用的 PendingIntent 触发，不对外暴露。 -->
+        <receiver
+            android:name=".notification.DailyReminderReceiver"
+            android:exported="false" />
+
+        <!--
+            开机/更新/改时间/改时区后重排闹钟。
+            BOOT_COMPLETED、TIME_SET、TIMEZONE_CHANGED 都只能由系统发送，
+            exported 必须为 true，否则收不到这些系统广播。
+        -->
+        <receiver
+            android:name=".notification.BootReceiver"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.BOOT_COMPLETED" />
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
+                <action android:name="android.intent.action.TIME_SET" />
+                <action android:name="android.intent.action.TIMEZONE_CHANGED" />
+            </intent-filter>
+        </receiver>
+
+    </application>
 
 </manifest>

@@ -11,6 +11,7 @@ package com.uconomy.data.model
  * - [category] 存的是分类**名称**而不是 id，因此分类改名时由后端在同一事务内同步账单。
  * - [status] 为 [STATUS_PENDING] 时 [category] 必须为空串，且该条目不计入任何统计。
  * - [externalKey] 为通知去重键，非空时全局唯一。
+ * - [appSource] 标记通知来源（微信/支付宝），手动录入为 null。
  */
 data class Bill(
     val id: Long = 0,
@@ -22,6 +23,7 @@ data class Bill(
     val source: String = "manual",
     val status: String = "confirmed",
     val externalKey: String? = null,
+    val appSource: String? = null,
 ) {
     companion object {
         /** 已确认：参与列表、日历与所有统计。 */
@@ -38,6 +40,15 @@ data class Bill(
 
         /** 自然语言解析后确认录入。 */
         const val SOURCE_AI = "ai"
+
+        /** 通知来源：微信。 */
+        const val APP_SOURCE_WECHAT = "wechat"
+
+        /** 通知来源：支付宝。 */
+        const val APP_SOURCE_ALIPAY = "alipay"
+
+        /** 允许的通知来源取值；手动录入等场景为 null。 */
+        val APP_SOURCES: Set<String> = setOf(APP_SOURCE_WECHAT, APP_SOURCE_ALIPAY)
 
         /** 备注最大长度。 */
         const val NOTE_MAX_LENGTH = 200

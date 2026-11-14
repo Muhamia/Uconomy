@@ -66,5 +66,10 @@ internal object BillValidator {
         if (bill.source == Bill.SOURCE_NOTIFICATION && bill.externalKey.isNullOrEmpty()) {
             throw UconomyException.InvalidArgument("source = notification 时必须携带 externalKey 用于去重")
         }
+        if (bill.appSource != null && bill.appSource !in Bill.APP_SOURCES) {
+            throw UconomyException.InvalidArgument(
+                "appSource 取值非法：${bill.appSource}，只允许 ${Bill.APP_SOURCES.joinToString()} 或 null",
+            )
+        }
     }
 }
