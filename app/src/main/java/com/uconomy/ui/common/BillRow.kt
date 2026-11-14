@@ -72,11 +72,13 @@ fun BillRow(
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f, fill = false),
                 )
-                if (bill.source == Bill.SOURCE_NOTIFICATION) {
+                // 自动录入（通知或读屏）的条目要能一眼看出钱是从哪个 App 出来的；
+                // 老数据没有 appSource 时退回原来的「通知导入」。
+                if (bill.source == Bill.SOURCE_NOTIFICATION ||
+                    bill.source == Bill.SOURCE_ACCESSIBILITY
+                ) {
                     Spacer(Modifier.width(6.dp))
                     Text(
-                        // 自动记账条目要能一眼看出钱是从哪个 App 出来的；
-                        // 老数据没有 appSource 时退回原来的「通知导入」。
                         text = appSourceLabel(bill.appSource) ?: "通知导入",
                         style = MaterialTheme.typography.labelSmall,
                         color = scheme.onSurfaceVariant,

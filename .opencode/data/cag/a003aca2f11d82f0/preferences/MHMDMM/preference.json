@@ -4,11 +4,11 @@
     "userID": "MHMDMM",
     "domainID": "MHMDMM",
     "type": "Language preference",
-    "content": "Prefers interacting in Chinese.",
+    "content": "Prefers using Chinese for interaction, while retaining common English technical terms such as logcat and AS.",
     "remark": "new",
     "namespace": "DevMate",
     "createTime": "2026-11-13T07:16:45.968Z",
-    "updateTime": "2026-11-13T07:16:45.968Z",
+    "updateTime": "2026-11-14T05:40:34.647Z",
     "isDeleted": false
   },
   {
@@ -28,11 +28,11 @@
     "userID": "MHMDMM",
     "domainID": "MHMDMM",
     "type": "Explanation preference",
-    "content": "Wants explanations for implementation/design decisions, such as asking why a new renamePreset is needed.",
+    "content": "prefers documenting in README.md the reason why expenses are not automatically recorded",
     "remark": "new",
     "namespace": "DevMate",
     "createTime": "2026-11-13T07:16:45.976Z",
-    "updateTime": "2026-11-13T07:16:45.976Z",
+    "updateTime": "2026-11-14T07:28:53.752Z",
     "isDeleted": false
   }
 ]

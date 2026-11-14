@@ -99,6 +99,14 @@ class NotificationParserTest {
     }
 
     @Test
+    fun `CNY 前缀金额`() {
+        val result = assertParsed(text = "微信支付凭证，已支付 CNY 50.00")
+
+        assertEquals(50.0, result.amount, 0.001)
+        assertFalse(result.isIncome)
+    }
+
+    @Test
     fun `跳过尾号干扰`() {
         val result = assertParsed(text = "尾号 1234 的卡支付 8.80 元")
 

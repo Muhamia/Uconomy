@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+    读屏范围就是这里的两行：只有微信和支付宝的窗口会被读取，
+    其他应用、系统界面、输入法一律不在监听范围内。
+    修改 packageNames 时必须同步 NotificationParser 的包名常量。
+
+    accessibilityFlags 说明（这三个都影响「能不能读到文字」）：
+    - flagIncludeNotImportantViews：微信不少文本节点默认标记为 not important，
+      不加这个会读到空窗口（现象：事件来了但 texts=0）；
+    - flagRetrieveInteractiveWindows：允许读取当前可交互的窗口（含对话框、WebView 承载页）；
+    - flagDefault：保留系统默认行为，避免只开自定义 flag 导致其他能力缺失。
+-->
+<accessibility-service xmlns:android="http://schemas.android.com/apk/res/android"
+    android:accessibilityEventTypes="typeWindowStateChanged|typeWindowContentChanged"
+    android:accessibilityFeedbackType="feedbackGeneric"
+    android:accessibilityFlags="flagDefault|flagIncludeNotImportantViews|flagRetrieveInteractiveWindows"
+    android:canRetrieveWindowContent="true"
+    android:description="@string/accessibility_service_description"
+    android:notificationTimeout="300"
+    android:packageNames="com.tencent.mm,com.eg.android.AlipayGphone" />

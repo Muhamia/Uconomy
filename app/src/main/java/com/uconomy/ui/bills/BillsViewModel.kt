@@ -43,12 +43,14 @@ sealed interface BillsEvent {
     data object PreviousMonth : BillsEvent
     data object NextMonth : BillsEvent
     data class DaySelected(val dayStartMillis: Long) : BillsEvent
+    data class BillClicked(val billId: Long) : BillsEvent
     data object AddClicked : BillsEvent
     data object ErrorShown : BillsEvent
 }
 
 sealed interface BillsEffect {
     data object NavigateToAddBill : BillsEffect
+    data class NavigateToEditBill(val billId: Long) : BillsEffect
 }
 
 /**
@@ -109,6 +111,9 @@ class BillsViewModel(private val repository: LedgerRepository) : ViewModel() {
             }
 
             BillsEvent.AddClicked -> _effects.trySend(BillsEffect.NavigateToAddBill)
+            is BillsEvent.BillClicked ->
+                _effects.trySend(BillsEffect.NavigateToEditBill(event.billId))
+
             BillsEvent.ErrorShown -> _uiState.update { it.copy(errorMessage = null) }
         }
     }

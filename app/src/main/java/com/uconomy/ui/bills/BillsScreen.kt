@@ -63,6 +63,7 @@ fun BillsRoute(
     repository: LedgerRepository,
     onMenuClick: () -> Unit,
     onNavigateToAddBill: () -> Unit,
+    onNavigateToEditBill: (billId: Long) -> Unit,
 ) {
     val viewModel: BillsViewModel = viewModel(factory = BillsViewModel.factory(repository))
     val state by viewModel.uiState.collectAsStateWithLifecycle()
@@ -71,6 +72,7 @@ fun BillsRoute(
         viewModel.effects.collect { effect ->
             when (effect) {
                 BillsEffect.NavigateToAddBill -> onNavigateToAddBill()
+                is BillsEffect.NavigateToEditBill -> onNavigateToEditBill(effect.billId)
             }
         }
     }
@@ -176,7 +178,7 @@ fun BillsScreen(
                             BillRow(
                                 bill = bill,
                                 emoji = state.categoryEmoji[bill.category],
-                                onClick = {},
+                                onClick = { onEvent(BillsEvent.BillClicked(bill.id)) },
                             )
                         }
                     }
@@ -185,7 +187,7 @@ fun BillsScreen(
                         BillRow(
                             bill = bill,
                             emoji = state.categoryEmoji[bill.category],
-                            onClick = {},
+                            onClick = { onEvent(BillsEvent.BillClicked(bill.id)) },
                         )
                     }
                 }

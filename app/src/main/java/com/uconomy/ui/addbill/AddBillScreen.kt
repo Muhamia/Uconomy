@@ -1,8 +1,5 @@
 package com.uconomy.ui.addbill
 
-import android.app.DatePickerDialog
-import android.app.TimePickerDialog
-import android.content.Context
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -47,7 +44,7 @@ import com.uconomy.data.repository.LedgerRepository
 import com.uconomy.ui.common.CategoryPicker
 import com.uconomy.ui.common.MoneyInput
 import com.uconomy.ui.common.formatDateTime
-import java.util.Calendar
+import com.uconomy.ui.common.pickDateTime
 
 @Composable
 fun AddBillRoute(
@@ -228,40 +225,4 @@ fun AddBillScreen(
             Spacer(Modifier.height(8.dp))
         }
     }
-}
-
-/** 系统日期 + 时间选择器；确认后合并为一个毫秒时间戳。 */
-private fun pickDateTime(
-    context: Context,
-    currentMillis: Long,
-    onPicked: (Long) -> Unit,
-) {
-    val calendar = Calendar.getInstance().apply { timeInMillis = currentMillis }
-    DatePickerDialog(
-        context,
-        { _, year, month, dayOfMonth ->
-            val picked = Calendar.getInstance().apply {
-                timeInMillis = currentMillis
-                set(Calendar.YEAR, year)
-                set(Calendar.MONTH, month)
-                set(Calendar.DAY_OF_MONTH, dayOfMonth)
-            }
-            TimePickerDialog(
-                context,
-                { _, hourOfDay, minute ->
-                    picked.set(Calendar.HOUR_OF_DAY, hourOfDay)
-                    picked.set(Calendar.MINUTE, minute)
-                    picked.set(Calendar.SECOND, 0)
-                    picked.set(Calendar.MILLISECOND, 0)
-                    onPicked(picked.timeInMillis)
-                },
-                calendar.get(Calendar.HOUR_OF_DAY),
-                calendar.get(Calendar.MINUTE),
-                true,
-            ).show()
-        },
-        calendar.get(Calendar.YEAR),
-        calendar.get(Calendar.MONTH),
-        calendar.get(Calendar.DAY_OF_MONTH),
-    ).show()
 }

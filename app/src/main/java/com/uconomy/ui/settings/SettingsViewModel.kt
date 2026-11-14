@@ -18,6 +18,14 @@ data class SettingsUiState(
     val autoRecord: AutoRecordConfig = AutoRecordConfig(),
     /** 最近一次捕获到交易通知的时间；null 表示还没捕获过。 */
     val latestCaptureTime: Long? = null,
+    /**
+     * 今天（按系统时区）捕获到的通知事件条数，包含 ignored 与 needs_manual。
+     *
+     * 它回答的是「通知到底有没有到达」，而不是「记了几笔账」：
+     * 排查时先看这个数字有没有变化，能立刻区分「没收到通知」和「收到但没解析成功」。
+     * 天固定为构造时刻，跨零点需重新进入页面。
+     */
+    val todayCaptureCount: Int = 0,
 )
 
 sealed interface SettingsEvent {
@@ -43,7 +51,14 @@ class SettingsViewModel(
     val uiState: StateFlow<SettingsUiState> = combine(
         autoRecordSettings.config,
         repository.latestCaptureTime(),
-    ) { config, latest -> SettingsUiState(autoRecord = config, latestCaptureTime = latest) }
+        repository.captureCountOfDay(System.currentTimeMillis()),
+    ) { config, latest, todayCount ->
+        SettingsUiState(
+            autoRecord = config,
+            latestCaptureTime = latest,
+            todayCaptureCount = todayCount,
+        )
+    }
         .stateIn(
             scope = viewModelScope,
             started = SharingStarted.WhileSubscribed(5_000),

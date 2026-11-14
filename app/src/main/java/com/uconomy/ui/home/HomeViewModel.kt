@@ -45,6 +45,7 @@ data class HomeUiState(
 
 sealed interface HomeEvent {
     data object AddClicked : HomeEvent
+    data class BillClicked(val billId: Long) : HomeEvent
     data class FilterChanged(val filter: BillFilter) : HomeEvent
     data class SortChanged(val sort: BillSort) : HomeEvent
     data object ErrorShown : HomeEvent
@@ -52,6 +53,7 @@ sealed interface HomeEvent {
 
 sealed interface HomeEffect {
     data object NavigateToAddBill : HomeEffect
+    data class NavigateToEditBill(val billId: Long) : HomeEffect
 }
 
 /**
@@ -92,6 +94,7 @@ class HomeViewModel(private val repository: LedgerRepository) : ViewModel() {
     fun onEvent(event: HomeEvent) {
         when (event) {
             HomeEvent.AddClicked -> _effects.trySend(HomeEffect.NavigateToAddBill)
+            is HomeEvent.BillClicked -> _effects.trySend(HomeEffect.NavigateToEditBill(event.billId))
             HomeEvent.ErrorShown -> _uiState.update { it.copy(errorMessage = null) }
             is HomeEvent.FilterChanged -> _uiState.update { state ->
                 state.copy(

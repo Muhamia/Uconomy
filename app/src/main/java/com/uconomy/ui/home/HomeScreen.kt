@@ -53,6 +53,7 @@ fun HomeRoute(
     repository: LedgerRepository,
     onMenuClick: () -> Unit,
     onNavigateToAddBill: () -> Unit,
+    onNavigateToEditBill: (billId: Long) -> Unit,
 ) {
     val viewModel: HomeViewModel = viewModel(factory = HomeViewModel.factory(repository))
     val state by viewModel.uiState.collectAsStateWithLifecycle()
@@ -61,6 +62,7 @@ fun HomeRoute(
         viewModel.effects.collect { effect ->
             when (effect) {
                 HomeEffect.NavigateToAddBill -> onNavigateToAddBill()
+                is HomeEffect.NavigateToEditBill -> onNavigateToEditBill(effect.billId)
             }
         }
     }
@@ -201,7 +203,7 @@ fun HomeScreen(
                     BillRow(
                         bill = bill,
                         emoji = state.categoryEmoji[bill.category],
-                        onClick = {},
+                        onClick = { onEvent(HomeEvent.BillClicked(bill.id)) },
                     )
                 }
                 if (state.bills.isEmpty()) {

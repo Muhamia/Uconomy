@@ -3,6 +3,7 @@ package com.uconomy.notification
 import android.app.Notification
 import android.content.Context
 import android.content.Intent
+import android.content.pm.ApplicationInfo
 import android.os.Bundle
 import android.service.notification.NotificationListenerService
 import android.service.notification.StatusBarNotification
@@ -39,10 +40,20 @@ class UconomyNotificationListenerService : NotificationListenerService() {
         if (!container.autoRecordSettings.current.watches(incoming.packageName)) return
 
         scope.launch {
-            runCatching { container.ledgerRepository.ingestNotification(incoming) }
+            val result = runCatching { container.ledgerRepository.ingestNotification(incoming) }
                 .onFailure { Log.w(TAG, "处理通知失败：${incoming.notificationKey}", it) }
+                .getOrNull()
+            // 排查「为什么没记上」时，这条日志能直接回答「通知到没到、到了被判成什么」。
+            // 只在可调试包输出：文本里可能含金额等个人信息，release 不该留痕。
+            if (isDebuggable) {
+                Log.d(TAG, "${incoming.packageName} | ${incoming.title} | ${incoming.text} -> $result")
+            }
         }
     }
+
+    /** 用 `debuggable` 标记判断而不是 BuildConfig：本模块没开 `buildFeatures.buildConfig`。 */
+    private val isDebuggable: Boolean
+        get() = (applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE) != 0
 
     override fun onDestroy() {
         scope.cancel()

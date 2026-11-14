@@ -38,6 +38,15 @@ data class Bill(
         /** 通知自动录入，必须携带 [externalKey]。 */
         const val SOURCE_NOTIFICATION = "notification"
 
+        /**
+         * 读屏自动录入（前台支付）：微信/支付宝把支付结果页显示在屏幕上时，
+         * 无障碍服务读取页面文本生成待归类账单。
+         *
+         * 与 [SOURCE_NOTIFICATION] 分开存，是为了在排查时能区分「通知抓到的」和「读屏抓到的」，
+         * 也让用户能判断要不要为了前台支付去开无障碍权限。
+         */
+        const val SOURCE_ACCESSIBILITY = "accessibility"
+
         /** 自然语言解析后确认录入。 */
         const val SOURCE_AI = "ai"
 
@@ -54,7 +63,8 @@ data class Bill(
         const val NOTE_MAX_LENGTH = 200
 
         /** 允许的取值，用于校验。 */
-        val SOURCES: Set<String> = setOf(SOURCE_MANUAL, SOURCE_NOTIFICATION, SOURCE_AI)
+        val SOURCES: Set<String> =
+            setOf(SOURCE_MANUAL, SOURCE_NOTIFICATION, SOURCE_ACCESSIBILITY, SOURCE_AI)
         val STATUSES: Set<String> = setOf(STATUS_CONFIRMED, STATUS_PENDING)
     }
 }

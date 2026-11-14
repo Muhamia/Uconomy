@@ -41,6 +41,7 @@ import com.uconomy.ui.addbill.AddBillRoute
 import com.uconomy.ui.bills.BillsRoute
 import com.uconomy.ui.categories.CategoriesRoute
 import com.uconomy.ui.classify.ClassifyRoute
+import com.uconomy.ui.editbill.EditBillRoute
 import com.uconomy.ui.home.HomeRoute
 import com.uconomy.ui.pending.PendingRoute
 import com.uconomy.ui.settings.SettingsRoute
@@ -61,6 +62,9 @@ object Routes {
     const val ADD_BILL = "add_bill?note={note}&time={time}&eventId={eventId}"
     const val CATEGORIES = "categories?isIncome={isIncome}"
     const val CLASSIFY = "classify?billId={billId}"
+
+    /** 编辑已有账单：从账单页或首页的条目光标进入。 */
+    const val EDIT_BILL = "edit_bill?billId={billId}"
     const val UNRECOGNIZED = "unrecognized"
 
     const val ARG_IS_INCOME = "isIncome"
@@ -76,6 +80,8 @@ object Routes {
         "add_bill?note=${Uri.encode(note)}&time=$time&eventId=$eventId"
 
     fun classify(billId: Long): String = "classify?billId=$billId"
+
+    fun editBill(billId: Long): String = "edit_bill?billId=$billId"
 }
 
 /** 新增记账页从分类管理页接收「刚创建的分类名」的 SavedStateHandle key。 */
@@ -232,6 +238,9 @@ fun UconomyApp(
                     repository = repository,
                     onMenuClick = openDrawer,
                     onNavigateToAddBill = { navController.navigate(Routes.addBill()) },
+                    onNavigateToEditBill = { billId ->
+                        navController.navigate(Routes.editBill(billId))
+                    },
                 )
             }
             composable(Routes.BILLS) {
@@ -239,6 +248,9 @@ fun UconomyApp(
                     repository = repository,
                     onMenuClick = openDrawer,
                     onNavigateToAddBill = { navController.navigate(Routes.addBill()) },
+                    onNavigateToEditBill = { billId ->
+                        navController.navigate(Routes.editBill(billId))
+                    },
                 )
             }
             composable(Routes.PENDING) { entry ->
@@ -286,6 +298,33 @@ fun UconomyApp(
                         }
                         navController.popBackStack()
                     },
+                    onNavigateToCategories = { isIncome ->
+                        navController.navigate(Routes.categories(isIncome))
+                    },
+                )
+            }
+            composable(
+                route = Routes.EDIT_BILL,
+                arguments = listOf(
+                    navArgument(Routes.ARG_BILL_ID) {
+                        type = NavType.LongType
+                        defaultValue = 0L
+                    },
+                ),
+            ) { entry ->
+                // 与新增记账共用同一条「新建分类」回填通道：
+                // 分类管理页把新分类名写回本页 SavedStateHandle，回来即可自动选中。
+                val createdCategory by entry.savedStateHandle
+                    .getStateFlow<String?>(CREATED_CATEGORY_KEY, null)
+                    .collectAsStateWithLifecycle()
+                EditBillRoute(
+                    repository = repository,
+                    billId = entry.arguments?.getLong(Routes.ARG_BILL_ID) ?: 0L,
+                    createdCategoryName = createdCategory,
+                    onCreatedCategoryConsumed = {
+                        entry.savedStateHandle[CREATED_CATEGORY_KEY] = null
+                    },
+                    onBack = safeBack(navController),
                     onNavigateToCategories = { isIncome ->
                         navController.navigate(Routes.categories(isIncome))
                     },
@@ -375,7 +414,11 @@ fun UconomyApp(
                     onBack = safeBack(navController),
                     onCategoryCreated = { name ->
                         val previous = navController.previousBackStackEntry
-                        if (previous?.destination?.route == Routes.ADD_BILL) {
+                        val previousRoute = previous?.destination?.route
+                        // 新增记账和编辑记账都带分类网格，新建分类后都要能自动选中。
+                        if (previous != null &&
+                            (previousRoute == Routes.ADD_BILL || previousRoute == Routes.EDIT_BILL)
+                        ) {
                             previous.savedStateHandle[CREATED_CATEGORY_KEY] = name
                         }
                     },

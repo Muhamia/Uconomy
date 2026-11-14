@@ -57,9 +57,9 @@ object NotificationParser {
     /** 同时出现收支关键字时，用更强的信号定方向。 */
     private val STRONG_INCOME_KEYWORDS = Regex("收款|到账|入账")
 
-    /** 形如「¥12.34」「RMB 12.34」。 */
+    /** 形如「¥12.34」「RMB 12.34」「CNY 12.34」。 */
     private val AMOUNT_WITH_SYMBOL = Regex(
-        """(?:[¥￥]|RMB|rmb)\s*(\d{1,3}(?:,\d{3})*(?:\.\d{1,2})?|\d+(?:\.\d{1,2})?)""",
+        """(?:[¥￥]|RMB|rmb|CNY|cny)\s*(\d{1,3}(?:,\d{3})*(?:\.\d{1,2})?|\d+(?:\.\d{1,2})?)""",
     )
 
     /** 形如「12.34元」。 */
@@ -115,8 +115,11 @@ object NotificationParser {
      *
      * 按出现位置排序后逐个检查前缀上下文，跳过「余额/额度/尾号」等干扰项；
      * 不使用「取最后一个」之类的猜测，避免把“余额”当成本次交易金额。
+     *
+     * 可见性为 internal：读屏链路（`accessibility/PayPageParser`）复用同一套金额规则，
+     * 两条链路对「什么算金额」的判断必须一致。
      */
-    private fun extractAmount(text: String): Double? {
+    internal fun extractAmount(text: String): Double? {
         val candidates = buildList {
             AMOUNT_WITH_SYMBOL.findAll(text).forEach { add(it) }
             AMOUNT_WITH_YUAN.findAll(text).forEach { add(it) }
