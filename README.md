@@ -4,8 +4,10 @@
 > 严格遵循 Android 官方 [应用架构指南](https://developer.android.google.cn/topic/architecture?hl=zh-cn)：
 > UI 只调用 Repository 的公开函数，不直接碰数据库。
 >
-> 当前阶段为《5. 项目执行安排》的**第一阶段（传统记账功能）**：6 个 MVP 页面已实现，统计页为占位页面；
-> AI 模块（第四章）接口未定义，因此未实现。
+> 当前进度：《5. 项目执行安排》第一至四阶段已完成——传统记账 6 个 MVP 页面、通知自动记账（包括“无法识别”和“待归类”两条流程）、每日归类提醒。
+> 统计页仍是占位页面；AI 模块（第四章）接口未定义，因此未实现。
+>
+> **要改自动记账 / 提醒相关代码，直接看 [第 13 章](#13-自动记账通知录入--待归类--每日提醒)**: 那里按调用顺序列了每个函数的作用与它在工作流中的位置。
 
 ---
 
@@ -23,6 +25,7 @@
 - [10. 扩展指南](#10-扩展指南)
 - [11. 常见问题](#11-常见问题)
 - [12. 前端页面（Compose UI）](#12-前端页面compose-ui)
+- [13. 自动记账（通知录入 → 待归类 → 每日提醒）](#13-自动记账通知录入--待归类--每日提醒)
 
 ---
 
@@ -38,6 +41,8 @@
 | 分类管理         | 预设分类只读；自定义分类可增删改，改名/删除自动同步账单  |
 | 区间查询         | 周 / 月 / 年 / 任意区间 / 某一天，全部 `Flow` 自动刷新   |
 | 统计             | 收支合计与结余、饼图分类占比、折线图趋势（自动补齐空桶） |
+| 通知自动记账     | 读取微信/支付宝支付通知 → 生成「待归类」账单；解析不出金额的落「无法识别」 |
+| 每日归类提醒     | 到点若有待归类账单则发一条汇总通知，点击直达待归类页     |
 
 **设计原则**：同一份数据 + 同一组参数 = 确定的结果；后端不格式化金额、不弹提示、不保存展示状态（排序偏好、图表类型都由 UI 决定）。
 
@@ -155,6 +160,15 @@ class HomeViewModel(private val repo: LedgerRepository) : ViewModel() {
 
 依赖**单向向下**：UI → Repository → DAO → SQLite。下层不感知上层，`data/model` 中的领域模型不依赖 Room，可以直接用纯 JVM 测试。
 
+自动记账在两处接入，方向仍然向下：
+
+```
+系统通知 ──▶ notification/UconomyNotificationListenerService ──▶ LedgerRepository.ingestNotification ──▶ DAO
+AlarmManager ──▶ notification/DailyReminderReceiver ──▶ DailyReminderRunner ──▶ LedgerRepository.pendingBills()
+```
+
+即：Android 组件层（`notification/`）只负责“拿事件、派发、排闹钟”，业务判断全部落在 Repository 与纯函数（`NotificationParser`、`ReminderPlan`）。详见[第 13 章](#13-自动记账通知录入--待归类--每日提醒)。
+
 ### 3.2 为什么没有 HTTP / 后端服务
 
 Architecture 文档要求数据层作为「唯一可信数据源（SSOT）」暴露给 UI。记账数据只属于本机用户，没有多端同步需求（设计书未要求联网），因此：
@@ -183,7 +197,7 @@ app/src/main/java/com/uconomy/
 │   └── AppContainer.kt              # 手工 DI：Database → Repository 单例（懒加载）
 ├── data/
     ├── model/                       # 领域模型（不依赖 Android / Room）
-    │   ├── Bill.kt                  # 账单 + source/status 常量
+    │   ├── Bill.kt                  # 账单 + source/status/appSource 常量
     │   ├── Category.kt              # 分类 + 名称长度/保留名常量
     │   ├── Summary.kt               # 收入、支出、结余
     │   ├── Point.kt                 # 折线图时间桶
@@ -191,31 +205,48 @@ app/src/main/java/com/uconomy/
     │   ├── Granularity.kt           # DAY / WEEK / MONTH
     │   ├── TimeRanges.kt            # weekOf / monthOf / yearOf / pastDays
     │   ├── Money.kt                 # 金额四舍五入（HALF_UP 到分）
+    │   ├── IncomingNotification.kt  # 扁平化的通知入参 + IngestResult
+    │   ├── NotificationEvent.kt     # 通知事件模型 + outcome 常量
     │   └── UconomyException.kt      # InvalidArgument / NotFound / PresetLocked
     ├── local/                       # Room 层
     │   ├── entity/BillEntity.kt
     │   ├── entity/CategoryEntity.kt
+    │   ├── entity/NotificationEventEntity.kt
     │   ├── entity/Projections.kt    # 统计查询的行投影
     │   ├── dao/BillDao.kt
     │   ├── dao/CategoryDao.kt
+    │   ├── dao/NotificationEventDao.kt
     │   ├── Mappers.kt               # Entity ↔ 领域模型
     │   ├── PresetCategories.kt      # 预设分类清单
-    │   └── UconomyDatabase.kt       # @Database + 首次建库播种
+    │   └── UconomyDatabase.kt       # @Database(version = 3) + 迁移 + 首次建库播种
+    ├── settings/
+    │   └── AutoRecordSettings.kt    # 自动记账设置（SharedPreferences + StateFlow）
     └── repository/
-        ├── LedgerRepository.kt      # ★ 对外唯一入口
+        ├── LedgerRepository.kt      # ★ 对外唯一入口（含 ingestNotification）
+        ├── NotificationParser.kt    # 通知文本 → 金额/方向（纯函数）
         ├── BillValidator.kt         # 账单校验（纯函数）
         └── StatisticsCalculator.kt  # 趋势分桶（纯函数）
+├── notification/                    # 通知监听与每日提醒（Android 组件层）
+│   ├── UconomyNotificationListenerService.kt  # 监听服务 + NotificationAccess 权限检测
+│   ├── ReminderPlan.kt             # 下次触发时刻/当日去重（纯函数）
+│   ├── ReminderScheduler.kt        # AlarmManager 排闹钟
+│   ├── ReminderNotifier.kt         # 通知渠道与汇总通知
+│   ├── DailyReminderRunner.kt      # 到点编排：重排 → 数账单 → 发通知
+│   ├── DailyReminderReceiver.kt    # 闹钟广播落点
+│   └── BootReceiver.kt             # 开机/更新/改时间/改时区后重排
 └── ui/                              # Compose 前端（每页 = Screen + ViewModel + Route）
     ├── theme/                       # Material 3 配色与主题
     ├── common/                      # 格式化、MoneyInput、BillRow、DaySectionHeader、分类选择器、饼图/折线图
     ├── navigation/UconomyApp.kt     # 抽屉 + NavHost，集中管理全部路由
     ├── home/                        # 首页：今日/本月汇总、本月分类饼图、7 日趋势、最近账单（筛选/排序）
     ├── bills/                       # 账单：按月切换，列表 / 日历双视图
-    ├── pending/                     # 待归类：选择分类后 confirmBill
-    ├── addbill/                     # 新增记账：收支切换、分类、金额、时间、备注
+    ├── pending/                     # 待归类：列出待归类账单，跳「去分类」，支持撤销
+    ├── classify/                    # 归类页：选分类 + 可改金额 → confirmBill
+    ├── unrecognized/                # 无法识别：补录 / 忽略（无金额的通知事件）
+    ├── addbill/                     # 新增记账：收支切换、分类、金额、时间、备注（支持带参预填）
     ├── categories/                  # 分类管理：预设只读，自定义可改名/换图标/删除
     ├── stats/                       # 统计页占位
-    └── settings/                    # 设置入口
+    └── settings/                    # 设置：自动记账分组、每日提醒、分类管理、统计入口
 
 app/src/test/java/com/uconomy/
 ├── data/model/TimeRangesTest.kt
@@ -224,13 +255,17 @@ app/src/test/java/com/uconomy/
 │   ├── BillValidatorTest.kt
 │   ├── StatisticsCalculatorTest.kt
 │   ├── LedgerRepositoryBillTest.kt
-│   └── LedgerRepositoryCategoryTest.kt
+│   ├── LedgerRepositoryCategoryTest.kt
+│   ├── LedgerRepositoryIngestTest.kt    # ingestNotification 全分支
+│   └── NotificationParserTest.kt        # 解析规则
+├── data/settings/AutoRecordSettingsTest.kt
+├── notification/ReminderPlanTest.kt
 └── ui/common/
     ├── MoneyInputTest.kt                # 金额输入过滤
     └── FormatTest.kt                    # 金额格式化
 
-app/src/main/AndroidManifest.xml      # 注册 Application 与 MainActivity（竖屏）
-app/schemas/                          # Room 导出的 schema 契约快照，随版本一起提交
+app/src/main/AndroidManifest.xml      # Application、MainActivity（竖屏）、监听服务、两个 receiver
+app/schemas/                          # Room 导出的 schema 契约快照（当前 3.json），随版本一起提交
 ```
 
 ---
@@ -275,11 +310,14 @@ suspend fun billById(id: Long): Bill?              // 不存在返回 null
 ### 5.4 归类
 
 ```kotlin
-suspend fun confirmBill(id: Long, category: String)
+suspend fun confirmBill(id: Long, category: String, amount: Double? = null)
+suspend fun revertToPending(id: Long)                    // 撤销归类
 ```
 
 - 只对 `pending` 生效；对已确认条目调用**不做修改**（幂等）；
-- `category` 必须存在，且方向与该条目的 `isIncome` 一致。
+- `category` 必须存在，且方向与该条目的 `isIncome` 一致；
+- `amount` 传 `null` 表示沿用原金额，传入时按账单规则重新四舍五入到分并校验 `> 0`（归类页允许改金额）；
+- `revertToPending` 把账单退回 `category = ""`、`status = "pending"`，供待归类页的「撤销」使用；分类不存在时抛 `NotFound`。
 
 ### 5.5 分类管理
 
@@ -309,6 +347,34 @@ suspend fun trend(range: Range, granularity: Granularity = Granularity.DAY): Lis
 - `categoryAmount`：键为分类名，**金额降序、同金额按分类名升序**（实际是 `LinkedHashMap`，迭代有序）；金额为 0 的分类不返回；不包含空字符串键与结余；
 - `trend`：自然日 / 自然周（周一起）/ 自然月对齐；`periodStart` 可能早于 `range.start`；只累加落到 `Range` 内的账单；首尾桶可能不完整；**空桶补 0**；按时间升序。
 
+### 5.7 通知事件（自动记账）
+
+```kotlin
+suspend fun ingestNotification(
+    incoming: IncomingNotification,
+    now: Long = System.currentTimeMillis(),
+): IngestResult
+
+fun pendingEvents(): Flow<List<NotificationEvent>>       // outcome = needs_manual，postedTime 倒序
+suspend fun notificationEventById(id: Long): NotificationEvent?
+suspend fun ignoreEvent(id: Long)                        // needs_manual → ignored
+suspend fun linkEventToBill(eventId: Long, billId: Long)  // 补录完成后关联，幂等
+fun captureCountOfDay(dayMillis: Long): Flow<Int>        // 当日捕获到的通知事件条数（设置页自检）
+fun latestCaptureTime(): Flow<Long?>                     // 最近一次捕获的时间，null 表示从未捕获
+suspend fun purgeResolvedEventsBefore(cutoff: Long): Int  // 清理已处理事件
+```
+
+`IngestResult` 的六个分支决定调用方（监听服务）是否需要做后续动作：
+
+| 结果 | 含义 | 是否写库 |
+| --- | --- | --- |
+| `NotRelevant` | 不是微信/支付宝，或文本不含交易关键字 | 否 |
+| `Stale` | `postedTime` 早于 10 分钟窗口 | 否 |
+| `Duplicate(billId)` | 该 `notificationKey` 已生成过账单 | 只刷新事件文本 |
+| `Parsed(eventId, billId)` | 解析出金额与方向，已建 `pending` 账单 | 是 |
+| `NeedsManual(eventId)` | 有交易特征但解析不出金额/方向 | 事件表 `needs_manual` |
+| `Ignored(eventId)` | 命中退款/收益等已知可忽略关键字 | 事件表 `ignored` |
+
 ---
 
 ## 6. 数据模型与数据库设计
@@ -317,15 +383,17 @@ suspend fun trend(range: Range, granularity: Granularity = Granularity.DAY): Lis
 
 | 模型       | 字段                                                                      | 说明                                                         |
 | ---------- | ------------------------------------------------------------------------- | ------------------------------------------------------------ |
-| `Bill`     | `id, amount, category, time, isIncome, note, source, status, externalKey` | 与设计书 3.1.1 完全一致                                      |
+| `Bill`     | `id, amount, category, time, isIncome, note, source, status, externalKey, appSource` | 在 3.1.1 基础上增加 `appSource`（wechat / alipay，手动账单为 null） |
 | `Category` | `id, name, isIncome, isPreset, sortOrder, emoji`                          | 在 3.1.2 基础上增加 `emoji`（列表/选择器图标），其余字段不变 |
 | `Summary`  | `income, expense` + 计算属性 `balance`                                    | 结余只由此提供                                               |
 | `Point`    | `periodStart, income, expense`                                            | 折线图时间桶                                                 |
 | `Range`    | `start, end`                                                              | 左闭右开，构造时校验 `start < end`                           |
+| `IncomingNotification` | `notificationKey, packageName, title, text, postedTime`        | 监听层压平后的通知入参（`IngestResult` 也定义在此文件）      |
+| `NotificationEvent`    | `id, notificationKey, appSource, packageName, title, text, postedTime, outcome, billId, createdAt` | 一条“来自微信/支付宝且命中交易关键字”的通知 |
 
-常量集中在 `Bill` / `Category` 的 `companion object` 里（`STATUS_CONFIRMED`、`SOURCE_NOTIFICATION`、`RESERVED_NAME`…），避免魔法字符串散落。
+常量集中在 `Bill` / `Category` / `NotificationEvent` 的 `companion object` 里（`STATUS_CONFIRMED`、`SOURCE_NOTIFICATION`、`APP_SOURCE_WECHAT`、`OUTCOME_NEEDS_MANUAL`、`RESERVED_NAME`…），避免魔法字符串散落。
 
-### 6.2 表结构（Room 导出，`app/schemas/…/2.json` 为当前契约快照）
+### 6.2 表结构（Room 导出，`app/schemas/…/3.json` 为当前契约快照）
 
 **bills**
 
@@ -340,6 +408,7 @@ suspend fun trend(range: Range, granularity: Granularity = Granularity.DAY): Lis
 | `source`      | TEXT    | NOT NULL | manual / notification / ai     |
 | `status`      | TEXT    | NOT NULL | confirmed / pending            |
 | `externalKey` | TEXT    | NULL     | 通知去重键                     |
+| `appSource`   | TEXT    | NULL     | wechat / alipay；手动录入为 NULL |
 
 索引：
 
@@ -362,6 +431,23 @@ suspend fun trend(range: Range, granularity: Granularity = Granularity.DAY): Lis
 
 索引：`UNIQUE(name, isIncome)`（同方向内唯一，跨方向允许同名）、`(isIncome, sortOrder)`（列表查询顺序）。
 
+**notification_events**
+
+| 列                | 类型    | 约束     | 说明                                       |
+| ----------------- | ------- | -------- | ------------------------------------------ |
+| `id`              | INTEGER | PK 自增  |                                            |
+| `notificationKey` | TEXT    | NOT NULL | `StatusBarNotification.key`，通知更新时不变 |
+| `appSource`       | TEXT    | NOT NULL | wechat / alipay                            |
+| `packageName`     | TEXT    | NOT NULL | 原始包名                                   |
+| `title`           | TEXT    | NOT NULL | 通知标题                                   |
+| `text`            | TEXT    | NOT NULL | 正文（`EXTRA_TEXT` / `BIG_TEXT` / 多行去重拼接） |
+| `postedTime`      | INTEGER | NOT NULL | 通知时间，同时作为账单交易时间              |
+| `outcome`         | TEXT    | NOT NULL | parsed / needs_manual / ignored             |
+| `billId`          | INTEGER | NULL     | 解析成功时关联的账单 id                     |
+| `createdAt`       | INTEGER | NOT NULL | 入库时间，用于清理策略                      |
+
+索引：`UNIQUE(notificationKey)`（同一条通知只处理一次）、`(outcome, postedTime)`（「无法识别」列表与当日计数都是“按结果过滤 + 按时间排序”）。
+
 ### 6.3 预设分类播种
 
 `UconomyDatabase` 挂了一个 `RoomDatabase.Callback.onCreate`，在**建表事务内**用 `execSQL` 写入：
@@ -375,6 +461,15 @@ suspend fun trend(range: Range, granularity: Granularity = Granularity.DAY): Lis
 
 > 版本 2 起，预设末位分类由「其他」调整为「快递」（支出）/「兼职」（收入）。
 > 已有 v1 数据库会通过 `MIGRATION_1_2` 同步改名，并一并更新引用该分类的账单，无需清空数据。
+
+### 6.4 迁移（当前 `version = 3`）
+
+| 迁移 | 内容 |
+| --- | --- |
+| `MIGRATION_1_2` | 预设末位分类「其他」→「快递」/「兼职」，并同步账单里的 `category` |
+| `MIGRATION_2_3` | `bills` 增加 `appSource` 列；新建 `notification_events` 表及其两个索引 |
+
+改表结构时的固定步骤：Entity → Mappers → 领域模型 → `version + 1` + 新 `Migration` → `.addMigrations(...)` → 提交新 schema JSON。
 
 ---
 
@@ -394,6 +489,7 @@ suspend fun trend(range: Range, granularity: Granularity = Granularity.DAY): Lis
 | `confirmed` 必须有分类，且分类存在、方向匹配      | `InvalidArgument`                    |
 | `pending` 必须为空分类                            | `InvalidArgument`                    |
 | `notification` 必须带 `externalKey`               | `InvalidArgument`                    |
+| `appSource` 为 null 或 ∈ {wechat, alipay}         | `InvalidArgument`                    |
 | `externalKey` 非空时全局唯一（重复则返回已有 id） | 冲突时 `InvalidArgument`（`update`） |
 
 ### 7.2 分类规则
@@ -437,13 +533,23 @@ sealed class UconomyException(message: String) : Exception(message) {
 | SQL 里不写死状态字面量                               | 状态作为参数传入，避免 SQL 与 `Bill` 常量不同步                                                       |
 | `categoryAmount` 返回 `LinkedHashMap`                | `Map` 本身不保证顺序，用有序实现满足「金额降序 + 名称升序」的契约                                     |
 | 预设分类在 `onCreate` 事务内播种                     | 与建表同成同败，不会出现「有表无分类」                                                                |
+| 通知事件独立成 `notification_events` 表              | 事件没有金额和方向，放进 `bills` 要绕过一串校验，还会污染统计口径                                     |
+| 解析不出金额/方向时不猜，落 `needs_manual`           | 记错金额比漏记更难发现；漏记至少能在「无法识别」页补救                                                |
+| `postedTime` 早于 10 分钟直接丢弃                    | 首次授权后系统会回放通知栏里的旧通知，不设窗口会把历史交易拉进来                                      |
+| 同一 `notificationKey` 只建一次账单                  | 通知被更新（如补上“已退款”）时只刷新事件文本，已生成账单不删不改                                      |
+| 闹钟只排「下一次」，触发后再算下一次                 | 固定 24h 间隔在夏令时/换时区后会漂到 19:00 或 21:00                                                   |
+| 下一次触发用严格大于（`>`）判断                      | 触发瞬间会立刻重排；用 `>=` 会把同一时刻判成“今天未到点”，一天连发两次                                 |
+| `DailyReminderRunner` 先排下一天再查库发通知         | 查询或发通知抛异常时提醒链不会断，最坏只少一次提醒                                                    |
+| 只有通知真的发出去才记录 `lastRemindDate`            | 否则用户晚于提醒时间才授权通知权限，会因失败记录错过当天提醒                                          |
+| `lastRemindDate` 不放进 `AutoRecordConfig`           | 它是运行状态而不是用户配置，放进去每次提醒都会触发一次无意义的界面刷新                                |
 
 ---
 
 ## 9. 测试
 
-当前 **89 个用例全部通过**（`TimeRangesTest` 15 / `BillValidatorTest` 15 / `StatisticsCalculatorTest` 6 /
-`LedgerRepositoryBillTest` 25 / `LedgerRepositoryCategoryTest` 19 / `MoneyInputTest` 5 / `FormatTest` 4），
+当前 **143 个用例全部通过**（`TimeRangesTest` 15 / `BillValidatorTest` 15 / `StatisticsCalculatorTest` 6 /
+`LedgerRepositoryBillTest` 25 / `LedgerRepositoryCategoryTest` 19 / `LedgerRepositoryIngestTest` 15 /
+`NotificationParserTest` 16 / `AutoRecordSettingsTest` 9 / `ReminderPlanTest` 14 / `MoneyInputTest` 5 / `FormatTest` 4），
 全部在 JVM 上运行，无需模拟器。
 
 ```bash
@@ -458,6 +564,10 @@ sealed class UconomyException(message: String) : Exception(message) {
 | `StatisticsCalculatorTest`     | 按日/周/月分桶、空桶补 0、桶起点早于 `range.start`、跨年、四舍五入、区间外数据忽略                                |
 | `LedgerRepositoryBillTest`     | 增删改查、`externalKey` 去重、方向匹配、排序与左闭右开、归类幂等、`summary`/`categoryAmount`/`trend`              |
 | `LedgerRepositoryCategoryTest` | 预设分类播种、名称校验、重名与保留名、定向隔离、改名同步账单、删除退回待归类、Flow 自动推送                       |
+| `LedgerRepositoryIngestTest`   | 解析成功建 `pending` 账单、重复通知只建一次、10 分钟窗口、`needs_manual`/`ignored` 分支、补录关联、事件清理          |
+| `NotificationParserTest`       | 聊天消息不相关、微信/支付宝文案、标题里的金额、余额/额度干扰项、方向判定、退款类忽略                              |
+| `AutoRecordSettingsTest`       | 默认值、写入后立即可读、跨实例持久化、时间越界拒绝、监听对象开关、`lastRemindDate` 不污染配置                      |
+| `ReminderPlanTest`             | 今天已过点则排到明天、严格大于当前毫秒、跨天/跨月、夏令时跳变、当日去重键、本地日期格式                            |
 | `MoneyInputTest`               | 金额输入过滤：只留数字与首个小数点、小数最多两位、整数最多九位、允许 `.` 开头/结尾、纯符号归一化为空串            |
 | `FormatTest`                   | 金额千分位与两位小数、负数符号位置、收支正负号、图表金额「万」缩写                                                |
 
@@ -479,14 +589,14 @@ sealed class UconomyException(message: String) : Exception(message) {
 3. `UconomyDatabase` 版本号 +1，写 `Migration`：
 
 ```kotlin
-val MIGRATION_2_3 = object : Migration(2, 3) {
+val MIGRATION_3_4 = object : Migration(3, 4) {
     override fun migrate(db: SupportSQLiteDatabase) {
         db.execSQL("ALTER TABLE bills ADD COLUMN account TEXT NOT NULL DEFAULT ''")
     }
 }
 ```
 
-4. 在 `build()` 里 `.addMigrations(MIGRATION_2_3)`，并把新的 schema JSON 提交。
+4. 在 `build()` 里 `.addMigrations(MIGRATION_3_4)`，并把新的 schema JSON 提交。
 
 ### 10.2 新增统计函数
 
@@ -525,6 +635,37 @@ UI → LedgerRepository → ┬→ BillDao（本地，SSOT）
 `Screen（无状态 Composable）` ← `ViewModel（StateFlow）` ← `Repository（Flow）` 的 UDF 链路已铺好，
 Repository 的 `Flow` 会自动推送变化，**不需要**任何手动刷新回调。
 
+### 10.6 新增/调整通知解析规则
+
+只改 `data/repository/NotificationParser.kt`，不要碰监听服务：
+
+1. 关键词集中在这个文件顶部的几个 `Regex`：`TRANSACTION_KEYWORDS`（是否与钱有关）、`IGNORED_KEYWORDS`（直接忽略）、
+   `INCOME_KEYWORDS` / `EXPENSE_KEYWORDS` / `STRONG_INCOME_KEYWORDS`（方向）、`AMOUNT_WITH_SYMBOL` / `AMOUNT_WITH_YUAN`（金额）；
+2. 新增金额写法就加一条正则，**必须有一个捕获组**返回数字（`extractAmount` 用 `groupValues[1]`）；
+3. 干扰项（余额、额度、尾号…）加到 `AMOUNT_CONTEXT_EXCLUSIONS`；
+4. 改完在 `NotificationParserTest` 补一条真实文案用例，再跑 `:app:testDebugUnitTest --tests "*NotificationParserTest"`。
+
+### 10.7 调整提醒行为
+
+| 想改的东西 | 改哪里 |
+| --- | --- |
+| 默认提醒时间、默认开关 | `AutoRecordConfig` 的默认值 + `readFromPrefs()` |
+| 触发时刻的计算（跨天/夏令时） | `ReminderPlan.nextTriggerAt` |
+| 同一天是否重复提醒 | `ReminderPlan.shouldNotifyToday` |
+| 闹钟类型、精确闹钟降级 | `ReminderScheduler.reschedule` |
+| 通知文案、图标、点击跳转目标 | `ReminderNotifier.notifyPendingCount` |
+| 什么条件下发通知（计数/去重顺序） | `DailyReminderRunner.run` |
+| 设置项改动后是否立刻重排 | `SettingsViewModel.onEvent` |
+
+新增系统事件（如日期变更）要同时改三处：`AndroidManifest.xml` 的 `BootReceiver` intent-filter、`BootReceiver.onReceive` 的 `when`、以及说明文档。
+
+### 10.8 支持更多通知来源应用
+
+1. `NotificationParser` 加 `PACKAGE_XXX` 常量、`appSourceOf` 分支、`Bill.APP_SOURCE_XXX` 与 `Bill.APP_SOURCES`；
+2. `AutoRecordConfig` 加 `watchXxx` 字段 + `watches()` 分支 + `AutoRecordSettings` 的 getter/setter；
+3. `NotificationEventEntity` 的 `appSource` 注释与 `Mappers` 无需改动（按字符串透传）；
+4. 设置页加一个开关项即可，其余流程（去重、待归类、提醒）自动复用。
+
 ---
 
 ## 11. 常见问题
@@ -551,6 +692,15 @@ A：有。`MainActivity` 只负责建立 Compose 内容树，页面全部在 `ui
 **Q：测试为什么不用模拟器？**
 A：Robolectric 在 JVM 上模拟 Android 运行时，Room 用的是真实 SQLite 实现，既快又能覆盖真实 SQL（包括唯一索引、事务、`GROUP BY`）。
 
+**Q：为什么“待归类”和“无法识别”是两个页面？**
+A：`待归类` 里是**已经确定的账单**（有金额、有方向，只差分类）；`无法识别` 里是**通知事件**（有交易特征但金额/方向不成立）。后者不能进 `bills`——账单要求 `amount > 0` 且方向必填，硬塞进去只能靠猜，会污染统计。两者数据源分别是 `pendingBills()` 和 `pendingEvents()`。
+
+**Q：自动记账为什么需要“通知使用权”，能不能用 runtime 权限申请？**
+A：系统没有提供这种 runtime 权限，只能在设置里手动勾选。代码只能检测（`NotificationAccess.isGranted`）并引导跳转（`NotificationAccess.settingsIntent`），且只能在打开设置页前跳「通知使用权总列表」，无法定位到本应用条目，所以文案要提示“找到 Uconomy 并打开”。
+
+**Q：为什么关掉自动记账开关后还在监听通知？**
+A：监听服务的组件一直留在系统里，开关关闭时 `AutoRecordConfig.watches()` 返回 false，`onNotificationPosted` 直接跳过。这样重新打开开关不需要用户再去系统设置里授权一次。
+
 ---
 
 ## 12. 前端页面（Compose UI）
@@ -563,10 +713,12 @@ A：Robolectric 在 JVM 上模拟 Android 运行时，Room 用的是真实 SQLit
 | -------- | ---------------------- | -------------------------------------------------------------------------------------------------------------------------------- |
 | 首页     | `home`                 | 今日/本月收、支、结余卡片（上半今日、下半本月）、本月分类饼图（标题行右侧显示本月结余）、近 7 天支出趋势、全部/收入/支出筛选、按时间/金额排序、最近 20 条账单 |
 | 账单     | `bills`                | 月份切换与月度汇总、列表/日历双视图、日历支出圆点、点选日期筛选、列表按天分组并显示当日收支小计                                  |
-| 待归类   | `pending`              | 按账单的收支方向给出候选分类，选择后调用 `confirmBill`；失败时保留对话框并 Snackbar 提示                                         |
-| 新增记账 | `add_bill`             | 支出/收入切换、分类网格（含「新增分类」）、自定义分类回填、金额输入过滤、系统日期+时间选择、备注单行 ≤200 字                     |
+| 待归类   | `pending`              | 列出 `pending` 账单（时间/金额/来源应用），点「去分类」进归类页；归类成功后可撤销（`revertToPending`）；右上角「无法识别」进事件页 |
+| 归类     | `classify?billId=`     | 按方向给出候选分类、可改金额，确定后 `confirmBill(id, category, amount)`；取消返回，不改数据 |
+| 无法识别 | `unrecognized`         | 列出 `needs_manual` 事件；「补录」带原文/时间跳新增记账页，保存后 `linkEventToBill`；「忽略」需二次确认（`ignoreEvent`） |
+| 新增记账 | `add_bill?note=&time=&eventId=` | 支出/收入切换、分类网格（含「新增分类」）、自定义分类回填、金额输入过滤、系统日期+时间选择、备注单行 ≤200 字；可带参预填（补录流程用） |
 | 分类管理 | `categories?isIncome=` | 支出/收入页签、预设分类标「预设分类」且只读、自定义分类标「自定义分类」可改名/换图标/删除；删除提示「账单将变为未归类」          |
-| 设置     | `settings`             | 分类管理、统计页入口                                                                                                             |
+| 设置     | `settings`             | 自动记账分组（总开关、通知使用权状态与跳转、每日提醒开关与时间、监听微信/支付宝）、分类管理、统计页入口 |
 | 统计     | `stats`                | 占位页面（下一阶段接入 `categoryAmount` / `trend`）                                                                              |
 
 约定：
@@ -578,6 +730,208 @@ A：Robolectric 在 JVM 上模拟 Android 运行时，Room 用的是真实 SQLit
 - 金额只做展示格式化（`ui/common/Format.kt`），统计口径仍由 Repository 统一；
 - 一次性提示用 Snackbar（页面级）或对话框内联错误（分类表单），状态保留在 ViewModel；
 - 单 Activity + Compose，屏幕方向固定为竖屏。
+
+---
+
+## 13. 自动记账（通知录入 → 待归类 → 每日提醒）
+
+> 这一章是改功能、修 bug 的入口。**按工作流顺序**列出每个函数做什么、处在哪一步；先定位症状落在哪一段，再去改对应的文件。
+
+### 13.1 功能范围
+
+| 做 | 不做 |
+| --- | --- |
+| 监听微信/支付宝的支付类通知 | 读取聊天内容、截屏、无障碍点击 |
+| 解析出金额与收支方向，生成 `pending` 账单 | 解析不出时猜一个金额 |
+| 解析失败的通知进「无法识别」，可补录或忽略 | 自动给账单选分类（分类必须由用户选） |
+| 到点提醒还有多少笔待归类 | 逐条推送通知（一天只发一条汇总） |
+
+涉及模块与职责：
+
+| 层 | 文件 | 职责 |
+| --- | --- | --- |
+| 系统接口 | `notification/UconomyNotificationListenerService.kt` | 接收系统通知回调，压平成 `IncomingNotification`，交给数据层 |
+| 解析 | `data/repository/NotificationParser.kt` | 纯函数：文本 → `Parsed` / `NeedsManual` / `Ignored` / `NotRelevant` |
+| 入库 | `data/repository/LedgerRepository.kt`（`ingestNotification` 起） | 时间窗过滤、去重、事务内写事件 + 账单 |
+| 设置 | `data/settings/AutoRecordSettings.kt` | 开关、提醒时间、监听对象、上次提醒日期 |
+| 提醒 | `notification/Reminder*.kt`、`DailyReminder*.kt`、`BootReceiver.kt` | 算时间、排闹钟、发通知、开机重排 |
+| 界面 | `ui/pending`、`ui/classify`、`ui/unrecognized`、`ui/addbill`、`ui/settings` | 归类、补录、开关 |
+| 依赖装配 | `di/AppContainer.kt` | 上面这些类的唯一实例 |
+
+### 13.2 工作流 A：通知 → 待归类账单
+
+```
+[微信/支付宝发出支付通知]
+        │  系统回调
+        ▼
+UconomyNotificationListenerService.onNotificationPosted(sbn)
+        │  ① toIncoming()：包名白名单 → 压平 title/text/postedTime，非目标应用直接 return
+        │  ② autoRecordSettings.current.watches(pkg) == false → return（总开关/监听对象）
+        ▼  IO 协程
+LedgerRepository.ingestNotification(incoming)
+        │  ③ NotificationParser.parse(...) → 四选一
+        │  ④ 10 分钟窗口：now - postedTime > 10min → Stale
+        │  ⑤ notificationKey 已有 billId → Duplicate（只刷新事件文本）
+        ▼  withTransaction
+        │  ⑥ upsertEvent(...) 写 notification_events
+        │  ⑦ 仅 Parsed：add(Bill(status=pending, category="", externalKey=key))
+        │  ⑧ purgeResolvedEvents(now)：清理 30 天前已处理事件
+        ▼
+bills(pending) → 待归类页 / 抽屉角标 / 每日提醒计数
+```
+
+各步骤对应的函数：
+
+| 步骤 | 函数 | 说明 / 改这里会怎样 |
+| --- | --- | --- |
+| ① | `StatusBarNotification.toIncoming()` | 私有扩展函数。`appSourceOf` 返回 null 的通知直接丢弃；正文从 `EXTRA_TEXT` / `EXTRA_BIG_TEXT` / `EXTRA_TEXT_LINES` 去重拼接（`buildText`） |
+| ② | `AutoRecordConfig.watches(packageName)` | 总开关 + 单个应用开关的唯一判定点。**不要**在别处再判断一次 |
+| ③ | `NotificationParser.parse(packageName, title, text)` | 先判相关性 → 再判忽略 → 再找金额 → 再判方向。任一环节失败都不会抛异常，只是换分支 |
+| ③a | `NotificationParser.extractAmount(text)` | 按出现位置遍历候选金额，跳过前缀含「余额/额度/尾号」的；不做“取最后一个”的猜测 |
+| ③b | `NotificationParser.detectDirection(text)` | 调用前已把「微信支付」「支付宝」替换成空格，避免应用名里的“支付”被当成支出 |
+| ③c | `NotificationParser.buildNote(text, title)` | 正文优先、退化为标题，压缩空白并截断到 200 字 |
+| ④ | `LedgerRepository.STALE_NOTIFICATION_WINDOW_MILLIS` | 10 分钟。首次授权后系统会回放通知栏旧通知，靠这个常量挡住 |
+| ⑤ | `IngestResult.Duplicate(billId)` | 同一条通知被更新（如补“已退款”）时只更新事件文本，**不动已生成的账单** |
+| ⑥ | `LedgerRepository.upsertEvent(...)` | 按 `notificationKey` 插入或更新事件行，返回事件 id |
+| ⑦ | `LedgerRepository.add(bill)` | 复用普通账单写入：校验 + `externalKey` 唯一约束兜底去重 |
+| ⑧ | `LedgerRepository.purgeResolvedEvents(now)` / `purgeResolvedEventsBefore(cutoff)` | 只删 `parsed`/`ignored`，`needs_manual` 永久保留直到用户处理 |
+
+返回值 `IngestResult` 目前监听服务不消费（只记日志），但它是判断“到底发生了哪一步”的最快入口，排查时可以先在这里打日志。
+
+### 13.3 工作流 B：待归类 → 归类
+
+```
+待归类页 pendingBills() ──点「去分类」──▶ classify?billId=N
+        │                                   │
+        │                     ClassifyViewModel.loadBill() → bill + 候选分类
+        │                                   │ 用户选分类 / 改金额
+        │                                   ▼
+        │                    repository.confirmBill(id, category, amount)
+        ▼                                   │
+    回到待归类页 ◀── ClassifyEffect.Classified ──┘
+        │  写入 nav 结果 → Snackbar「已归入 X」+ 撤销
+        ▼
+repository.revertToPending(id)   ← 点撤销
+```
+
+| 函数 | 位置 / 作用 |
+| --- | --- |
+| `LedgerRepository.pendingBills()` | 列表数据源，只返回 `status = pending`，`time` 倒序 |
+| `ClassifyViewModel.loadBill()` | 读 `billById` + 按 `isIncome` 拉候选分类；账单不存在或已不是 `pending` 时置 `missing = true`（页面提示已被处理），分类改名/删除时会自动清掉失效的选中项 |
+| `ClassifyViewModel.confirm()` | 校验金额文本 → 调 `confirmBill`；失败发 `ClassifyEffect` 错误，成功发 `Classified` |
+| `LedgerRepository.confirmBill(id, category, amount)` | `amount` 为 null 沿用原值；只对 `pending` 生效（幂等） |
+| `PendingEvent.Classified` | 接收导航结果，弹带「撤销」的 Snackbar；`PendingEvent.UndoRequested` 转调 `revertToPending` |
+| `LedgerRepository.revertToPending(id)` | 撤销：清空分类、状态退回 `pending` |
+| `UconomyApp` 中的 `CLASSIFIED_BILL_ID_KEY` / `CLASSIFIED_CATEGORY_KEY` | 分类页 → 待归类页的返回结果 key |
+
+### 13.4 工作流 C：无法识别 → 补录 / 忽略
+
+```
+pendingEvents()  ──▶ UnrecognizedScreen
+                        │ 「补录」→ add_bill?note=&time=&eventId=
+                        │              AddBillViewModel(initialNote, initialTime, linkedEventId)
+                        │              save() → add(bill) → linkEventIfNeeded(billId)
+                        │                    └─ repository.linkEventToBill(eventId, billId)
+                        │ 「忽略」→ 二次确认 → repository.ignoreEvent(eventId)
+                        ▼
+                事件从列表消失（outcome = ignored 或 parsed）
+```
+
+| 函数 | 作用 |
+| --- | --- |
+| `LedgerRepository.pendingEvents()` | 只返回 `outcome = needs_manual`，`postedTime` 倒序 |
+| `UnrecognizedViewModel` 的 `IgnoreRequested` | 转调 `ignoreEvent`；已关联账单的事件会被拒绝（`InvalidArgument`） |
+| `LedgerRepository.ignoreEvent(id)` | `needs_manual` → `ignored`，不生成账单 |
+| `AddBillViewModel(initialNote, initialTime, linkedEventId)` | 补录时预填通知原文与通知时间；`linkedEventId > 0` 才走关联 |
+| `AddBillViewModel.linkEventIfNeeded(billId)` | 账单保存成功后回填 `billId` 与 `outcome = parsed`，重复调用无副作用 |
+| `LedgerRepository.linkEventToBill(eventId, billId)` | 同上，数据层实现；事件不存在抛 `NotFound` |
+
+> 补录走的是**普通新增记账**流程，所以校验、分类、统计口径全都复用，不存在第二套规则。
+
+### 13.5 工作流 D：每日提醒
+
+```
+应用启动 / 开机 / 改时间 / 改时区 / 用户改设置
+        │
+        ▼
+ReminderScheduler.reschedule()
+        │  关闭状态 → cancel() 并 return
+        │  ReminderPlan.nextTriggerAt(now, hour, minute) → 触发时刻
+        ▼  setExactAndAllowWhileIdle（拿不到精确闹钟时降级 setAndAllowWhileIdle）
+AlarmManager ──到点──▶ DailyReminderReceiver.onReceive
+        │  goAsync() + 协程
+        ▼
+DailyReminderRunner.run(now)
+        │  ① scheduler.reschedule(now)     ← 先排下一天，异常时链条不断
+        │  ② 开关关闭 → return
+        │  ③ pendingBills().first().size == 0 → notifier.cancel()，return
+        │  ④ shouldNotifyToday(lastRemindDate, today) == false → return
+        │  ⑤ notifier.notifyPendingCount(n) == true → settings.lastRemindDate = today
+        ▼
+通知「有 N 笔账单待归类」──点击──▶ MainActivity(EXTRA_START_ROUTE = pending)
+                                      └─ UconomyApp 导航到待归类页
+```
+
+| 函数 | 作用 / 在工作流中的位置 |
+| --- | --- |
+| `ReminderScheduler.reschedule(now)` | 排下一次；`!enabled || !remindEnabled` 时改为 `cancel()` |
+| `ReminderScheduler.cancel()` | 取消同一个 `REQUEST_CODE` 的闹钟（固定 3001，重复排只会覆盖） |
+| `ReminderPlan.nextTriggerAt(now, hour, minute, zone)` | 纯函数，返回**严格大于** now 的下一个本地 hh:mm；今天已过点则排到明天 |
+| `ReminderPlan.shouldNotifyToday(lastRemindDate, todayDate)` | 当天是否还需要提醒（防一天多次） |
+| `ReminderPlan.localDateKey(millis, zone)` | 生成 `yyyy-MM-dd` 键，与 `shouldNotifyToday` 配套 |
+| `DailyReminderReceiver.onReceive` | 广播落点，`goAsync()` + `finally { finish() }`；**不要**在这里加耗时逻辑 |
+| `DailyReminderRunner.run(now)` | 唯一的编排点：重排 → 数账单 → 去重 → 发通知 → 记日期 |
+| `ReminderNotifier.ensureChannel()` | 建渠道（`daily_reminder`），重复调用无副作用 |
+| `ReminderNotifier.canPostNotifications()` | 13+ 用户关了通知时提前返回，避免“以为发了其实被系统丢了” |
+| `ReminderNotifier.notifyPendingCount(count)` | 发汇总通知，返回是否成功；失败时**不要**记 `lastRemindDate` |
+| `ReminderNotifier.cancel()` | 待归类清零时撤掉通知栏里的旧提醒 |
+| `BootReceiver.onReceive` | `BOOT_COMPLETED` / `MY_PACKAGE_REPLACED` / `TIME_SET` / `TIMEZONE_CHANGED` → `reschedule()` |
+| `UconomyApplication.onCreate` | 冷启动补一次重排（部分 ROM 会拦截开机广播） |
+| `SettingsViewModel.onEvent` | 三个与提醒相关的设置项写完后立刻 `reschedule()`；监听对象开关**不**重排 |
+
+### 13.6 状态与不变量（改动时必须保持）
+
+| 不变量 | 位置 | 破坏后果 |
+| --- | --- | --- |
+| `status = pending` ⇒ `category = ""` | `BillValidator` | 待归类页展示错乱、`confirmBill` 幂等失效 |
+| `source = notification` ⇒ `externalKey` 非空 | `BillValidator` | 同一条通知会重复建账单 |
+| `externalKey` 全局唯一 | `UNIQUE(externalKey)` 索引 | 并发重复推送产生两条账单 |
+| `notificationKey` 唯一 | `UNIQUE(notificationKey)` 索引 | 事件被重复插入，「无法识别」出现重复条目 |
+| 事件的 `billId` 非空 ⇒ `outcome = parsed` | `linkEventToBill` / `ingestNotification` | 补录后事件仍留在「无法识别」 |
+| 只有 `Parsed` 才写 `bills` | `ingestNotification` | 无金额账单进入统计 |
+| 全局只有一个提醒闹钟 | `ReminderScheduler.REQUEST_CODE` | 多个闹钟 → 一天多条提醒 |
+| 统计只读 `confirmed` | `BillDao` 的查询 | 未归类账单提前计入收支 |
+
+### 13.7 排查手册（按症状定位）
+
+| 症状 | 先看 |
+| --- | --- |
+| 完全不记账 | 通知使用权是否授予（设置页显示的「通知使用权」状态）→ `watches()` 的两个开关 → 监听服务日志 tag `UconomyNotification` |
+| 某些交易没记上 | `NotificationParserTest` 里加这条真实文案跑一遍；多半是 `TRANSACTION_KEYWORDS` 没覆盖，或金额写法不匹配 `AMOUNT_WITH_SYMBOL` |
+| 金额记错 | `extractAmount` 的 `AMOUNT_CONTEXT_EXCLUSIONS`（把“余额”之类当成了交易金额） |
+| 收支方向反了 | `detectDirection`：先看文案是否同时含收/支关键词，再看 `STRONG_INCOME_KEYWORDS` |
+| 一笔交易出现两条账单 | `externalKey` 是否为空（解析来源必须是 `notification`）、事件表 `notificationKey` 是否被系统换过 |
+| 「无法识别」里堆了很多 | 看事件 `title`/`text`，确认是解析能力不足（改正则）还是本来就该忽略（加 `IGNORED_KEYWORDS`） |
+| 补录后仍显示在「无法识别」 | `AddBillViewModel.linkEventIfNeeded` 是否拿到 `linkedEventId`（路由参数 `eventId` 是否为 0） |
+| 提醒不来 | ①开关；②`canScheduleExactAlarms`（14+ 默认关闭会降级）；③通知权限 13+；④厂商后台限制；`adb shell dumpsys alarm` 搜 `com.uconomy` |
+| 一天收到多条提醒 | `lastRemindDate` 是否写入成功、`shouldNotifyToday` 是否被绕过、是否有第二个闹钟 |
+| 提醒点进去落到首页 | `MainActivity.EXTRA_START_ROUTE` 是否传到 `UconomyApp.startRoute`；进程已存在时走的是 `onNewIntent` |
+
+### 13.8 手动验证
+
+```powershell
+# 授予通知使用权（免去手点系统设置）
+adb shell cmd notification allow_listener com.uconomy/com.uconomy.notification.UconomyNotificationListenerService
+
+# 查看提醒闹钟是否排上（搜 com.uconomy）
+adb shell dumpsys alarm | Select-String -Pattern "uconomy" -Context 2,2
+
+# 进 doze 验证 setAndAllowWhileIdle 的降级行为
+adb shell dumpsys deviceidle force-idle
+adb shell dumpsys deviceidle unforce
+```
+
+开机广播受系统保护，无法用 `adb shell am broadcast` 伪造，需重启设备验证；应用更新（覆盖安装）等价于 `MY_PACKAGE_REPLACED`。
 
 ---
 
@@ -595,5 +949,6 @@ A：Robolectric 在 JVM 上模拟 Android 运行时，Room 用的是真实 SQLit
 | 3.6 categories / addCategory / renameCategory / deleteCategory | `LedgerRepository` + `CategoryDao`          |
 | 3.7 summary / categoryAmount / trend / Granularity             | `LedgerRepository` + `StatisticsCalculator` |
 | 3.8 职责边界                                                   | 后端不格式化、不弹窗、不保存展示状态        |
+| 通知自动记账（非设计书条目）                                   | `notification/` + `LedgerRepository.ingestNotification` + 第 13 章 |
 
 
