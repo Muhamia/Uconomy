@@ -40,6 +40,7 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import com.uconomy.data.model.Bill
 import com.uconomy.data.repository.LedgerRepository
 import com.uconomy.ui.common.BillRow
+import com.uconomy.ui.common.showTransientMessage
 
 /**
  * @param classifiedBillId / [classifiedCategory] 由导航层负责的状态提升：
@@ -105,13 +106,15 @@ fun PendingScreen(
     }
     LaunchedEffect(state.infoMessage) {
         val message = state.infoMessage ?: return@LaunchedEffect
-        snackbarHostState.showSnackbar(message)
+        // 先消费再显示：Snackbar 的计时挂在协程上，中途切走会连同"清状态"那一步一起被取消，
+        // 于是消息留在 UiState 里，回到页面又播一遍。先清状态就切断了这条路。
         onEvent(PendingEvent.InfoShown)
+        snackbarHostState.showTransientMessage(message)
     }
     LaunchedEffect(state.errorMessage) {
         val message = state.errorMessage ?: return@LaunchedEffect
-        snackbarHostState.showSnackbar(message)
         onEvent(PendingEvent.ErrorShown)
+        snackbarHostState.showTransientMessage(message)
     }
 
     Scaffold(

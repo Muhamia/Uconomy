@@ -61,6 +61,7 @@ import com.uconomy.data.model.Category
 import com.uconomy.data.repository.EmojiIcon
 import com.uconomy.data.repository.EmojiIconResult
 import com.uconomy.data.repository.LedgerRepository
+import com.uconomy.ui.common.showTransientMessage
 import com.uconomy.ui.common.takeCodePoints
 
 private val EmojiPalette = listOf(
@@ -110,8 +111,10 @@ fun CategoryManageScreen(
     val snackbarHostState = remember { SnackbarHostState() }
     LaunchedEffect(state.infoMessage) {
         val message = state.infoMessage ?: return@LaunchedEffect
-        snackbarHostState.showSnackbar(message)
+        // 先消费再显示：中途切走时 Snackbar 的协程会被取消，若把清状态放在后面，
+        // 消息会留在 UiState 里，回到页面又播一遍。
         onEvent(CategoryManageEvent.InfoShown)
+        snackbarHostState.showTransientMessage(message)
     }
 
     Scaffold(

@@ -42,6 +42,7 @@ import com.uconomy.data.model.NotificationEvent
 import com.uconomy.data.repository.LedgerRepository
 import com.uconomy.ui.common.appSourceLabel
 import com.uconomy.ui.common.formatDateTime
+import com.uconomy.ui.common.showTransientMessage
 
 @Composable
 fun UnrecognizedRoute(
@@ -76,13 +77,15 @@ fun UnrecognizedScreen(
 
     LaunchedEffect(state.infoMessage) {
         val message = state.infoMessage ?: return@LaunchedEffect
-        snackbarHostState.showSnackbar(message)
+        // 先消费再显示：中途切走时 Snackbar 的协程会被取消，若把清状态放在后面，
+        // 消息会留在 UiState 里，回到页面又播一遍。
         onEvent(UnrecognizedEvent.InfoShown)
+        snackbarHostState.showTransientMessage(message)
     }
     LaunchedEffect(state.errorMessage) {
         val message = state.errorMessage ?: return@LaunchedEffect
-        snackbarHostState.showSnackbar(message)
         onEvent(UnrecognizedEvent.ErrorShown)
+        snackbarHostState.showTransientMessage(message)
     }
 
     Scaffold(

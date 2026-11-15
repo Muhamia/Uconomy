@@ -5,6 +5,9 @@ import androidx.test.core.app.ApplicationProvider
 import com.uconomy.data.local.UconomyDatabase
 import com.uconomy.data.model.Bill
 import com.uconomy.data.repository.LedgerRepository
+import com.uconomy.ui.common.MESSAGE_VISIBLE_MILLIS
+import com.uconomy.ui.common.TransientMessage
+import com.uconomy.ui.common.remainingVisibleMillis
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.first
@@ -66,9 +69,11 @@ class PendingViewModelTest {
         viewModel.onEvent(PendingEvent.DeleteRequested(targetId))
 
         val after = await { it.bills.size == 1 && it.infoMessage != null }
-        assertEquals("已删除", after.infoMessage)
+        assertEquals("已删除", after.infoMessage?.text)
         assertNull(after.errorMessage)
         assertEquals(listOf(keepId), after.bills.map { it.id })
+        // 提示带上产生时刻，页面才能按系统时间算剩余时长（切走再回来不会重播）。
+        assertTrue("提示应当带产生时刻", (after.infoMessage?.remainingVisibleMillis() ?: 0L) > 0L)
 
         // 仓库里也确实删掉了：刷新页面不会“复活”。
         assertEquals(listOf(25.0), repository.pendingBills().first().map { it.amount })
@@ -85,8 +90,27 @@ class PendingViewModelTest {
         // 第二次删除：仓库抛 NotFound，页面只应拿到错误文案。
         viewModel.onEvent(PendingEvent.DeleteRequested(id))
         val failed = await { it.errorMessage != null }
-        assertTrue("期望包含“账单不存在”，实际 ${failed.errorMessage}", failed.errorMessage!!.contains("账单不存在"))
+        assertTrue(
+            "期望包含“账单不存在”，实际 ${failed.errorMessage?.text}",
+            failed.errorMessage!!.text.contains("账单不存在"),
+        )
         assertTrue(failed.bills.isEmpty())
+    }
+
+    /**
+     * 提示的可见时长纯函数：页面用它决定"还能显示多久"，过期的直接丢弃。
+     *
+     * 这条覆盖用户报过的问题——提示显示中切到别的页面，回来时它会再播一遍。
+     * 现在按系统时间算剩余时长，切走的时间也算在 3 秒里。
+     */
+    @Test
+    fun `提示按系统时间计算剩余可见时长`() {
+        val message = TransientMessage(text = "已删除", createdAt = 1_000L)
+
+        assertEquals(MESSAGE_VISIBLE_MILLIS, message.remainingVisibleMillis(now = 1_000L))
+        assertEquals(1_500L, message.remainingVisibleMillis(now = 2_500L))
+        assertTrue(message.remainingVisibleMillis(now = 4_000L) <= 0L)
+        assertTrue(message.remainingVisibleMillis(now = 60_000L) <= 0L)
     }
 
     /** 通知条目形态的待归类账单：`pending` 且分类为空，`notification` 来源必须带去重键。 */

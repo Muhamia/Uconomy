@@ -7,6 +7,7 @@ import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import com.uconomy.data.model.Bill
 import com.uconomy.data.repository.LedgerRepository
+import com.uconomy.ui.common.TransientMessage
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -21,8 +22,8 @@ data class PendingUiState(
     val bills: List<Bill> = emptyList(),
     val isLoading: Boolean = true,
     val justClassified: JustClassified? = null,
-    val infoMessage: String? = null,
-    val errorMessage: String? = null,
+    val infoMessage: TransientMessage? = null,
+    val errorMessage: TransientMessage? = null,
 )
 
 sealed interface PendingEvent {
@@ -79,11 +80,11 @@ class PendingViewModel(private val repository: LedgerRepository) : ViewModel() {
         viewModelScope.launch {
             try {
                 repository.revertToPending(billId)
-                _uiState.update { it.copy(infoMessage = "已撤销，记录回到待归类") }
+                _uiState.update { it.copy(infoMessage = TransientMessage("已撤销，记录回到待归类")) }
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (error: Exception) {
-                _uiState.update { it.copy(errorMessage = error.message ?: "撤销失败") }
+                _uiState.update { it.copy(errorMessage = TransientMessage(error.message ?: "撤销失败")) }
             }
         }
     }
@@ -98,11 +99,11 @@ class PendingViewModel(private val repository: LedgerRepository) : ViewModel() {
         viewModelScope.launch {
             try {
                 repository.delete(billId)
-                _uiState.update { it.copy(infoMessage = "已删除") }
+                _uiState.update { it.copy(infoMessage = TransientMessage("已删除")) }
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (error: Exception) {
-                _uiState.update { it.copy(errorMessage = error.message ?: "删除失败") }
+                _uiState.update { it.copy(errorMessage = TransientMessage(error.message ?: "删除失败")) }
             }
         }
     }

@@ -8,6 +8,7 @@ import androidx.lifecycle.viewmodel.viewModelFactory
 import com.uconomy.data.model.Bill
 import com.uconomy.data.model.Category
 import com.uconomy.data.repository.LedgerRepository
+import com.uconomy.ui.common.TransientMessage
 import com.uconomy.ui.common.formatMoneyForInput
 import com.uconomy.ui.common.sanitizeMoneyInput
 import kotlinx.coroutines.CancellationException
@@ -35,7 +36,7 @@ data class EditBillUiState(
     /** 账单不存在或不是已确认状态：页面只展示提示，不允许再编辑。 */
     val missing: Boolean = false,
     val showDeleteDialog: Boolean = false,
-    val errorMessage: String? = null,
+    val errorMessage: TransientMessage? = null,
 ) {
     val amountValid: Boolean
         get() = (amountText.toDoubleOrNull() ?: 0.0) > 0.0
@@ -238,7 +239,7 @@ class EditBillViewModel(
                 throw cancelled
             } catch (error: Exception) {
                 _uiState.update {
-                    it.copy(isSaving = false, errorMessage = error.message ?: "保存失败")
+                    it.copy(isSaving = false, errorMessage = TransientMessage(error.message ?: "保存失败"))
                 }
             }
         }
@@ -258,7 +259,7 @@ class EditBillViewModel(
                 throw cancelled
             } catch (error: Exception) {
                 _uiState.update {
-                    it.copy(isDeleting = false, errorMessage = error.message ?: "删除失败")
+                    it.copy(isDeleting = false, errorMessage = TransientMessage(error.message ?: "删除失败"))
                 }
             }
         }

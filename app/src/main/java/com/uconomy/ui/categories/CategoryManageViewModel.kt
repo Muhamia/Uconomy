@@ -7,6 +7,7 @@ import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import com.uconomy.data.model.Category
 import com.uconomy.data.repository.LedgerRepository
+import com.uconomy.ui.common.TransientMessage
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -26,7 +27,7 @@ data class CategoryManageUiState(
     val renameTarget: Category? = null,
     val emojiTarget: Category? = null,
     val deleteTarget: Category? = null,
-    val infoMessage: String? = null,
+    val infoMessage: TransientMessage? = null,
     val errorMessage: String? = null,
 ) {
     val currentCategories: List<Category>
@@ -144,7 +145,7 @@ class CategoryManageViewModel(private val repository: LedgerRepository) : ViewMo
             try {
                 repository.addCategory(trimmed, _uiState.value.isIncomeTab, emoji)
                 _uiState.update {
-                    it.copy(addDialogVisible = false, infoMessage = "已添加分类「$trimmed」")
+                    it.copy(addDialogVisible = false, infoMessage = TransientMessage("已添加分类「$trimmed」"))
                 }
                 _effects.send(CategoryManageEffect.CategoryCreated(trimmed))
             } catch (cancelled: CancellationException) {
@@ -162,7 +163,7 @@ class CategoryManageViewModel(private val repository: LedgerRepository) : ViewMo
             try {
                 repository.renameCategory(target.id, name)
                 _uiState.update {
-                    it.copy(renameTarget = null, infoMessage = "已重命名为「${name.trim()}」")
+                    it.copy(renameTarget = null, infoMessage = TransientMessage("已重命名为「${name.trim()}」"))
                 }
             } catch (cancelled: CancellationException) {
                 throw cancelled
@@ -179,7 +180,7 @@ class CategoryManageViewModel(private val repository: LedgerRepository) : ViewMo
             try {
                 repository.updateCategoryEmoji(target.id, emoji)
                 _uiState.update {
-                    it.copy(emojiTarget = null, infoMessage = "已更新图标")
+                    it.copy(emojiTarget = null, infoMessage = TransientMessage("已更新图标"))
                 }
             } catch (cancelled: CancellationException) {
                 throw cancelled
@@ -201,7 +202,7 @@ class CategoryManageViewModel(private val repository: LedgerRepository) : ViewMo
                     "已删除「${target.name}」"
                 }
                 _uiState.update {
-                    it.copy(deleteTarget = null, infoMessage = message)
+                    it.copy(deleteTarget = null, infoMessage = TransientMessage(message))
                 }
             } catch (cancelled: CancellationException) {
                 throw cancelled

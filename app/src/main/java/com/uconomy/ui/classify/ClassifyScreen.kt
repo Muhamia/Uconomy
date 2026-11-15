@@ -38,6 +38,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.uconomy.data.repository.LedgerRepository
+import com.uconomy.ui.common.showTransientMessage
 import com.uconomy.ui.common.CategoryPicker
 import com.uconomy.ui.common.MoneyInput
 import com.uconomy.ui.common.appSourceLabel
@@ -83,8 +84,8 @@ fun ClassifyScreen(
     val snackbarHostState = remember { SnackbarHostState() }
     LaunchedEffect(state.errorMessage) {
         val message = state.errorMessage ?: return@LaunchedEffect
-        snackbarHostState.showSnackbar(message)
         onEvent(ClassifyEvent.ErrorShown)
+        snackbarHostState.showTransientMessage(message)
     }
 
     Scaffold(

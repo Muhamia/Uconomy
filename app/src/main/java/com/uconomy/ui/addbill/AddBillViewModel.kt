@@ -8,6 +8,7 @@ import androidx.lifecycle.viewmodel.viewModelFactory
 import com.uconomy.data.model.Bill
 import com.uconomy.data.model.Category
 import com.uconomy.data.repository.LedgerRepository
+import com.uconomy.ui.common.TransientMessage
 import com.uconomy.ui.common.sanitizeMoneyInput
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
@@ -30,7 +31,7 @@ data class AddBillUiState(
     val isEditing: Boolean = false,
     val isSaving: Boolean = false,
     val isLoadingCategories: Boolean = true,
-    val errorMessage: String? = null,
+    val errorMessage: TransientMessage? = null,
 ) {
     val amountValid: Boolean
         get() = (amountText.toDoubleOrNull() ?: 0.0) > 0.0
@@ -128,7 +129,7 @@ class AddBillViewModel(
                 _uiState.update {
                     it.copy(
                         isLoadingCategories = false,
-                        errorMessage = error.message ?: "加载账单失败",
+                        errorMessage = TransientMessage(error.message ?: "加载账单失败"),
                     )
                 }
             }
@@ -260,7 +261,7 @@ class AddBillViewModel(
                 throw cancelled
             } catch (error: Exception) {
                 _uiState.update {
-                    it.copy(isSaving = false, errorMessage = error.message ?: "保存失败")
+                    it.copy(isSaving = false, errorMessage = TransientMessage(error.message ?: "保存失败"))
                 }
             }
         }

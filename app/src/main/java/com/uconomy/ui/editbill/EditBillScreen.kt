@@ -46,6 +46,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.uconomy.data.model.Bill
 import com.uconomy.data.repository.LedgerRepository
+import com.uconomy.ui.common.showTransientMessage
 import com.uconomy.ui.common.CategoryPicker
 import com.uconomy.ui.common.MoneyInput
 import com.uconomy.ui.common.formatDateTime
@@ -98,8 +99,8 @@ fun EditBillScreen(
     val snackbarHostState = remember { SnackbarHostState() }
     LaunchedEffect(state.errorMessage) {
         val message = state.errorMessage ?: return@LaunchedEffect
-        snackbarHostState.showSnackbar(message)
         onEvent(EditBillEvent.ErrorShown)
+        snackbarHostState.showTransientMessage(message)
     }
 
     Scaffold(

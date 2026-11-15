@@ -42,6 +42,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.uconomy.data.model.Summary
 import com.uconomy.data.repository.LedgerRepository
+import com.uconomy.ui.common.showTransientMessage
 import com.uconomy.ui.common.BillRow
 import com.uconomy.ui.common.CategoryPieChart
 import com.uconomy.ui.common.TrendLineChart
@@ -83,8 +84,8 @@ fun HomeScreen(
     val snackbarHostState = remember { SnackbarHostState() }
     LaunchedEffect(state.errorMessage) {
         val message = state.errorMessage ?: return@LaunchedEffect
-        snackbarHostState.showSnackbar(message)
         onEvent(HomeEvent.ErrorShown)
+        snackbarHostState.showTransientMessage(message)
     }
 
     Scaffold(

@@ -9,6 +9,7 @@ import com.uconomy.data.model.Bill
 import com.uconomy.data.model.Point
 import com.uconomy.data.model.Summary
 import com.uconomy.data.repository.LedgerRepository
+import com.uconomy.ui.common.TransientMessage
 import com.uconomy.ui.common.dayRange
 import com.uconomy.ui.common.monthRange
 import com.uconomy.ui.common.recentDaysRange
@@ -40,7 +41,7 @@ data class HomeUiState(
     val sort: BillSort = BillSort.TIME,
     val categoryEmoji: Map<String, String> = emptyMap(),
     val isLoading: Boolean = true,
-    val errorMessage: String? = null,
+    val errorMessage: TransientMessage? = null,
 )
 
 sealed interface HomeEvent {
@@ -147,7 +148,7 @@ class HomeViewModel(private val repository: LedgerRepository) : ViewModel() {
             _uiState.update {
                 it.copy(
                     isLoading = false,
-                    errorMessage = error.message ?: "加载首页数据失败",
+                    errorMessage = TransientMessage(error.message ?: "加载首页数据失败"),
                 )
             }
         }

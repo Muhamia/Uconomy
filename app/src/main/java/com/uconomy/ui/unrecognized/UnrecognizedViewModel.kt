@@ -7,6 +7,7 @@ import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import com.uconomy.data.model.NotificationEvent
 import com.uconomy.data.repository.LedgerRepository
+import com.uconomy.ui.common.TransientMessage
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -17,8 +18,8 @@ import kotlinx.coroutines.launch
 data class UnrecognizedUiState(
     val events: List<NotificationEvent> = emptyList(),
     val isLoading: Boolean = true,
-    val infoMessage: String? = null,
-    val errorMessage: String? = null,
+    val infoMessage: TransientMessage? = null,
+    val errorMessage: TransientMessage? = null,
 )
 
 sealed interface UnrecognizedEvent {
@@ -61,11 +62,11 @@ class UnrecognizedViewModel(private val repository: LedgerRepository) : ViewMode
         viewModelScope.launch {
             try {
                 repository.ignoreEvent(eventId)
-                _uiState.update { it.copy(infoMessage = "已忽略这条通知") }
+                _uiState.update { it.copy(infoMessage = TransientMessage("已忽略这条通知")) }
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (error: Exception) {
-                _uiState.update { it.copy(errorMessage = error.message ?: "忽略失败") }
+                _uiState.update { it.copy(errorMessage = TransientMessage(error.message ?: "忽略失败")) }
             }
         }
     }
