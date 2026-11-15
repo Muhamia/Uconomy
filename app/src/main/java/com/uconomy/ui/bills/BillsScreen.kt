@@ -69,7 +69,7 @@ import java.time.YearMonth
 fun BillsRoute(
     repository: LedgerRepository,
     onMenuClick: () -> Unit,
-    onNavigateToAddBill: () -> Unit,
+    onNavigateToAddBill: (time: Long) -> Unit,
     onNavigateToEditBill: (billId: Long) -> Unit,
     // 首页搜索入口跳转过来时置为 true：进入页面即聚焦搜索框并弹出键盘。
     focusSearch: Boolean = false,
@@ -82,7 +82,7 @@ fun BillsRoute(
     LaunchedEffect(viewModel) {
         viewModel.effects.collect { effect ->
             when (effect) {
-                BillsEffect.NavigateToAddBill -> onNavigateToAddBill()
+                is BillsEffect.NavigateToAddBill -> onNavigateToAddBill(effect.initialTime)
                 is BillsEffect.NavigateToEditBill -> onNavigateToEditBill(effect.billId)
             }
         }

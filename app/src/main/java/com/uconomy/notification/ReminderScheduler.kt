@@ -23,11 +23,20 @@ import com.uconomy.data.settings.AutoRecordSettings
 class ReminderScheduler(
     private val context: Context,
     private val settings: AutoRecordSettings,
+    /**
+     * AI 漏记提醒是否也需要这个闹钟。
+     *
+     * 漏记提醒与待归类提醒共用 20:00 的触发点，但开关是独立的：
+     * 如果只看 `AutoRecordConfig`，用户关掉自动记账后 AI 漏记也会被一起取消。
+     */
+    private val extraReminderNeeded: () -> Boolean = { false },
 ) {
 
     fun reschedule(now: Long = System.currentTimeMillis()) {
         val config = settings.current
-        if (!config.enabled || !config.remindEnabled) {
+        val neededByAutoRecord = config.enabled && config.remindEnabled
+        val neededByAi = runCatching { extraReminderNeeded() }.getOrDefault(false)
+        if (!neededByAutoRecord && !neededByAi) {
             cancel()
             return
         }

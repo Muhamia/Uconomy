@@ -13,6 +13,7 @@ import com.uconomy.data.ai.SecretStore
 import com.uconomy.data.ai.ToolCall
 import com.uconomy.data.model.AiMessage
 import com.uconomy.data.model.AiSession
+import com.uconomy.data.model.Category
 import com.uconomy.data.model.PendingAction
 import com.uconomy.ui.common.TransientMessage
 import kotlinx.coroutines.CancellationException
@@ -20,6 +21,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.update
@@ -59,6 +61,9 @@ data class ChatUiState(
     val isCompressing: Boolean = false,
     /** 压缩会花一次模型调用，点按钮先弹确认。 */
     val showCompressConfirm: Boolean = false,
+    /** 卡片编辑用的分类；按收支方向分开，避免把收入分类选进支出卡。 */
+    val expenseCategories: List<Category> = emptyList(),
+    val incomeCategories: List<Category> = emptyList(),
     val errorMessage: TransientMessage? = null,
     /** 删除卡片的二次确认：[messageId, actionIndex]。 */
     val pendingDelete: Pair<Long, Int>? = null,
@@ -171,6 +176,17 @@ class ChatViewModel(
                                 )
                             },
                         )
+                    }
+                }
+        }
+        viewModelScope.launch {
+            combine(
+                aiRepository.categories(isIncome = false),
+                aiRepository.categories(isIncome = true),
+            ) { expense, income -> expense to income }
+                .collect { (expense, income) ->
+                    _uiState.update {
+                        it.copy(expenseCategories = expense, incomeCategories = income)
                     }
                 }
         }

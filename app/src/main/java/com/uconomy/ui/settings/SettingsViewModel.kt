@@ -1,4 +1,4 @@
-package com.uconomy.ui.settings
+﻿package com.uconomy.ui.settings
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
@@ -121,16 +121,21 @@ class SettingsViewModel(
                 if (event.enabled && !aiSettings.current.privacyAccepted) {
                     askPrivacy.value = true
                 }
+                // AI 漏记与待归类共用闹钟：开关变化后立刻重排，否则要等下次冷启动。
+                reminderScheduler.reschedule()
             }
 
-            is SettingsEvent.AiMissedReminderChanged ->
+            is SettingsEvent.AiMissedReminderChanged -> {
                 aiSettings.setMissedReminderEnabled(event.enabled)
+                reminderScheduler.reschedule()
+            }
 
             is SettingsEvent.AiStartPageChanged -> aiSettings.setStartPage(event.page)
 
             SettingsEvent.AiPrivacyAccepted -> {
                 aiSettings.setPrivacyAccepted(true)
                 askPrivacy.value = false
+                reminderScheduler.reschedule()
             }
 
             // 不同意就退回关闭状态，避免出现「开关开着但没同意」的半可用状态。

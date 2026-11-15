@@ -15,10 +15,19 @@ class DailyReminderRunner(
     private val settings: AutoRecordSettings,
     private val notifier: ReminderNotifier,
     private val scheduler: ReminderScheduler,
+    /**
+     * 排「AI 漏记提醒」的后台任务。
+     *
+     * 与待归类提醒共用同一个触发点，但**互不依赖**：这里用 runCatching 包住，
+     * 且放在任何 return 之前，所以关掉待归类提醒、或今日没有待归类，都不会漏掉 AI 那一路。
+     */
+    private val scheduleAiMissedRecord: () -> Unit = {},
 ) {
 
     suspend fun run(now: Long = System.currentTimeMillis()) {
         scheduler.reschedule(now)
+
+        runCatching { scheduleAiMissedRecord() }
 
         val config = settings.current
         if (!config.enabled || !config.remindEnabled) return

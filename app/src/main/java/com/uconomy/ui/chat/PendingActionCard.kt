@@ -1,4 +1,4 @@
-package com.uconomy.ui.chat
+﻿package com.uconomy.ui.chat
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -34,7 +34,7 @@ private val cardTimeFormat: DateTimeFormatter =
 @Composable
 fun PendingActionCard(
     action: PendingAction,
-    onEditAmount: () -> Unit,
+    onEdit: () -> Unit,
     onConfirm: () -> Unit,
     onDismiss: () -> Unit,
     onRequestDelete: () -> Unit,
@@ -110,7 +110,7 @@ fun PendingActionCard(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    TextButton(onClick = onEditAmount) { Text("改金额") }
+                    TextButton(onClick = onEdit) { Text("编辑") }
                     TextButton(onClick = onDismiss) { Text("忽略") }
                     OutlinedButton(onClick = onConfirm, modifier = Modifier.weight(1f)) {
                         Text("确认记账")

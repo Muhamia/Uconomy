@@ -12,6 +12,8 @@ import com.uconomy.ui.common.monthRange
 import com.uconomy.ui.common.startOfDay
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.async
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.setMain
@@ -126,6 +128,32 @@ class BillsViewModelTest {
 
         // 搜索结果不再叠加 selectedDay，两天的账单都出现。
         assertEquals(2, searched.bills.size)
+    }
+
+    @Test
+    fun `日历选中日期后新增记账默认时间取该日零点`() = runBlocking {
+        val month: Range = monthRange(System.currentTimeMillis())
+        // 当月第 3 天的 12:00：选中后默认时间应被拉回这一天 00:00，而不是保留 12:00。
+        val afternoon = month.start + 2 * 24 * 3_600_000L + 12 * 3_600_000L
+        val selectedDay = startOfDay(afternoon)
+
+        viewModel.onEvent(BillsEvent.ToggleViewMode)
+        viewModel.onEvent(BillsEvent.DaySelected(selectedDay))
+        await { it.selectedDay == selectedDay }
+
+        val effect = async { viewModel.effects.first() }
+        viewModel.onEvent(BillsEvent.AddClicked)
+
+        assertEquals(BillsEffect.NavigateToAddBill(selectedDay), effect.await())
+    }
+
+    @Test
+    fun `未选日期时新增记账沿用当前时间`() = runBlocking {
+        val effect = async { viewModel.effects.first() }
+        viewModel.onEvent(BillsEvent.AddClicked)
+
+        // 0 表示不预填，由新增页回落到 System.currentTimeMillis()。
+        assertEquals(BillsEffect.NavigateToAddBill(0L), effect.await())
     }
 
     /** 轮询等待条件成立；失败时把当前状态带进断言信息，便于定位。 */

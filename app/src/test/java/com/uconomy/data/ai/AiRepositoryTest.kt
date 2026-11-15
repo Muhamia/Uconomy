@@ -341,6 +341,70 @@ class AiRepositoryTest : RepositoryTestBase() {
     }
 
     @Test
+    fun `编辑卡片后确认使用新的分类与时间`() = runTest {
+        enableAi()
+        val ai = repository(
+            FakeChatClient(
+                listOf(
+                    listOf(
+                        addBillCall("""{"amount":50,"category":"餐饮","is_income":false}"""),
+                        ChatStreamEvent.Completed,
+                    ),
+                    listOf(ChatStreamEvent.TextDelta("请确认"), ChatStreamEvent.Completed),
+                ),
+            ),
+        )
+        val sessionId = ai.ensureSession()
+        ai.send(sessionId, "记 50").toList()
+
+        val assistant = ai.messages(sessionId).first().last { it.role == AiMessage.ROLE_ASSISTANT }
+        val action = actionsOf(assistant).single()
+        val newTime = at("2026-11-10T19:00:00+08:00")
+
+        assertTrue(
+            ai.updateAction(
+                assistant.id,
+                0,
+                action.copy(category = "交通", time = newTime, note = "打车"),
+            ).isSuccess,
+        )
+        assertTrue(ai.confirmAction(assistant.id, 0).isSuccess)
+
+        val bill = repo.billsBetween(dayOf(newTime, zone)).first().single()
+        assertEquals("交通", bill.category)
+        assertEquals(newTime, bill.time)
+        assertEquals("打车", bill.note)
+        assertEquals(50.0, bill.amount, 0.0001)
+    }
+
+    @Test
+    fun `已确认的卡片不允许再改`() = runTest {
+        enableAi()
+        val ai = repository(
+            FakeChatClient(
+                listOf(
+                    listOf(
+                        addBillCall("""{"amount":50,"category":"餐饮","is_income":false}"""),
+                        ChatStreamEvent.Completed,
+                    ),
+                    listOf(ChatStreamEvent.TextDelta("请确认"), ChatStreamEvent.Completed),
+                ),
+            ),
+        )
+        val sessionId = ai.ensureSession()
+        ai.send(sessionId, "记 50").toList()
+
+        val assistant = ai.messages(sessionId).first().last { it.role == AiMessage.ROLE_ASSISTANT }
+        val action = actionsOf(assistant).single()
+        ai.confirmAction(assistant.id, 0)
+
+        val result = ai.updateAction(assistant.id, 0, action.copy(amount = 1.0))
+        assertTrue(result.isFailure)
+        // 账单仍是确认时的金额。
+        assertEquals(50.0, repo.billsBetween(dayOf(now, zone)).first().single().amount, 0.0001)
+    }
+
+    @Test
     fun `空输入不会产生任何消息`() = runTest {
         enableAi()
         val ai = repository(FakeChatClient(emptyList()))

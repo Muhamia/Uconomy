@@ -70,6 +70,7 @@ import com.uconomy.data.ai.SecretStore
 import com.uconomy.data.model.AiMessage
 import com.uconomy.data.model.PendingAction
 import com.uconomy.ui.common.showTransientMessage
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import java.util.Locale
 
@@ -89,6 +90,8 @@ fun ChatRoute(
     onMenuClick: () -> Unit,
     onNavigateToAiConfig: () -> Unit,
     onNavigateToSettings: () -> Unit,
+    /** 从漏记通知进来时预填的一句提问，进入后自动发送一次。 */
+    initialPrompt: String? = null,
     onBack: (() -> Unit)? = null,
 ) {
     val viewModel: ChatViewModel = viewModel(
@@ -131,6 +134,17 @@ fun ChatRoute(
                 null -> Unit
             }
         }
+    }
+
+    // 从漏记通知进来：只自动发送一次，并且要等会话初始化完成，
+    // 否则 `ChatViewModel.send` 会因为 currentSessionId 还是 0 而静默丢弃。
+    var promptConsumed by rememberSaveable { mutableStateOf(false) }
+    LaunchedEffect(initialPrompt) {
+        val prompt = initialPrompt ?: return@LaunchedEffect
+        if (promptConsumed || prompt.isBlank()) return@LaunchedEffect
+        promptConsumed = true
+        viewModel.uiState.first { it.currentSessionId > 0L }
+        viewModel.onEvent(ChatUiEvent.Send(prompt))
     }
 
     // 右侧抽屉：Material3 只按 LayoutDirection 决定抽屉方向，
@@ -295,7 +309,7 @@ private fun ChatScreen(
                         key(item.id, index) {
                             PendingActionCard(
                                 action = action,
-                                onEditAmount = { editing = item.id to index },
+                                onEdit = { editing = item.id to index },
                                 onConfirm = {
                                     onEvent(ChatUiEvent.ConfirmAction(item.id, index))
                                 },
@@ -364,17 +378,16 @@ private fun ChatScreen(
             ?.actions
             ?.getOrNull(index)
         if (action != null) {
-            AmountEditDialog(
+            ActionEditSheet(
                 action = action,
+                categories = if (action.isIncome == true) {
+                    state.incomeCategories
+                } else {
+                    state.expenseCategories
+                },
                 onDismiss = { editing = null },
-                onConfirm = { amount ->
-                    onEvent(
-                        ChatUiEvent.UpdateAction(
-                            messageId = messageId,
-                            actionIndex = index,
-                            action = action.copy(amount = amount),
-                        ),
-                    )
+                onSave = { updated ->
+                    onEvent(ChatUiEvent.UpdateAction(messageId, index, updated))
                     editing = null
                 },
             )
@@ -639,60 +652,4 @@ private fun SetupHint(
             }
         }
     }
-}
-
-@Composable
-private fun AmountEditDialog(
-    action: PendingAction,
-    onDismiss: () -> Unit,
-    onConfirm: (Double) -> Unit,
-) {
-    var text by remember {
-        mutableStateOf(
-            action.amount?.let { String.format(Locale.US, "%.2f", it) }.orEmpty(),
-        )
-    }
-    val parsed = text.trim().toDoubleOrNull()
-    val valid = parsed != null && parsed > 0.0
-
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text("修改金额") },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedTextField(
-                    value = text,
-                    onValueChange = { input ->
-                        // 只留数字与一个小数点，小数最多两位。
-                        val filtered = input.filterIndexed { index, ch ->
-                            ch.isDigit() || (ch == '.' && input.indexOf('.') == index)
-                        }.let { raw ->
-                            val dot = raw.indexOf('.')
-                            if (dot >= 0 && raw.length - dot > 3) raw.take(dot + 3) else raw
-                        }
-                        text = filtered
-                    },
-                    singleLine = true,
-                    label = { Text("金额（元）") },
-                    keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(
-                        keyboardType = androidx.compose.ui.text.input.KeyboardType.Decimal,
-                    ),
-                )
-                if (!valid && text.isNotEmpty()) {
-                    Text(
-                        text = "请输入大于 0 的金额",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.error,
-                    )
-                }
-            }
-        },
-        confirmButton = {
-            TextButton(
-                onClick = { parsed?.let(onConfirm) },
-                enabled = valid,
-            ) { Text("保存") }
-        },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("取消") } },
-    )
 }

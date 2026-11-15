@@ -1,4 +1,4 @@
-package com.uconomy.ui.common
+﻿package com.uconomy.ui.common
 
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
@@ -29,7 +29,7 @@ fun CategoryPicker(
     categories: List<Category>,
     selectedName: String?,
     onSelect: (String) -> Unit,
-    onAddCustom: () -> Unit,
+    onAddCustom: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
     val scheme = MaterialTheme.colorScheme
@@ -68,27 +68,29 @@ fun CategoryPicker(
                 }
             }
         }
-        item(key = "add_custom") {
-            Surface(
-                onClick = onAddCustom,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(64.dp),
-                shape = RoundedCornerShape(12.dp),
-                color = scheme.surfaceVariant.copy(alpha = 0.25f),
-                border = BorderStroke(1.dp, scheme.outline),
-            ) {
-                Column(
-                    modifier = Modifier.fillMaxSize(),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.Center,
+        if (onAddCustom != null) {
+            item(key = "add_custom") {
+                Surface(
+                    onClick = onAddCustom,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(64.dp),
+                    shape = RoundedCornerShape(12.dp),
+                    color = scheme.surfaceVariant.copy(alpha = 0.25f),
+                    border = BorderStroke(1.dp, scheme.outline),
                 ) {
-                    Text(text = "＋", fontSize = 20.sp, color = scheme.primary)
-                    Text(
-                        text = "自定义",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = scheme.primary,
-                    )
+                    Column(
+                        modifier = Modifier.fillMaxSize(),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.Center,
+                    ) {
+                        Text(text = "＋", fontSize = 20.sp, color = scheme.primary)
+                        Text(
+                            text = "自定义",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = scheme.primary,
+                        )
+                    }
                 }
             }
         }

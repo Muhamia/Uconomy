@@ -94,6 +94,10 @@ class AiRepository(
     suspend fun ensureSession(): Long =
         dao.sessions().first().firstOrNull()?.id ?: createSession()
 
+    /** 供卡片编辑用的分类列表；直接复用记账域的口径。 */
+    fun categories(isIncome: Boolean): Flow<List<com.uconomy.data.model.Category>> =
+        ledger.categories(isIncome)
+
     suspend fun renameSession(sessionId: Long, title: String) {
         val cleaned = title.trim()
         if (cleaned.isEmpty()) return

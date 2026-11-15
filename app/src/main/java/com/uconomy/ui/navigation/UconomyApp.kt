@@ -80,7 +80,7 @@ object Routes {
     const val UNRECOGNIZED = "unrecognized"
 
     /** AI 对话：sessionId 为 0 表示由页面自行选择最近会话。 */
-    const val CHAT = "chat"
+    const val CHAT = "chat?prompt={prompt}"
 
     /** AI 的接口地址 / 模型 / Key 配置页。 */
     const val AI_CONFIG = "ai_config"
@@ -93,6 +93,7 @@ object Routes {
     const val ARG_TIME = "time"
     const val ARG_EVENT_ID = "eventId"
     const val ARG_BILL_ID = "billId"
+    const val ARG_PROMPT = "prompt"
     const val ARG_FOCUS_SEARCH = "focusSearch"
 
     fun categories(isIncome: Boolean): String = "categories?isIncome=$isIncome"
@@ -107,7 +108,7 @@ object Routes {
 
     fun editBill(billId: Long): String = "edit_bill?billId=$billId"
 
-    fun chat(): String = CHAT
+    fun chat(prompt: String = ""): String = "chat?prompt=" + Uri.encode(prompt)
 }
 
 /** 新增记账页从分类管理页接收「刚创建的分类名」的 SavedStateHandle key。 */
@@ -317,7 +318,8 @@ fun UconomyApp(
                 BillsRoute(
                     repository = repository,
                     onMenuClick = openDrawer,
-                    onNavigateToAddBill = { navController.navigate(Routes.addBill()) },
+                    // 日历选中某天时带上该天 00:00，新增页默认时间即为这一天。
+                    onNavigateToAddBill = { time -> navController.navigate(Routes.addBill(time = time)) },
                     onNavigateToEditBill = { billId ->
                         navController.navigate(Routes.editBill(billId))
                     },
@@ -435,7 +437,15 @@ fun UconomyApp(
                     onNavigateToAiMemory = { navController.navigate(Routes.AI_MEMORY) },
                 )
             }
-            composable(Routes.CHAT) {
+            composable(
+                route = Routes.CHAT,
+                arguments = listOf(
+                    navArgument(Routes.ARG_PROMPT) {
+                        type = NavType.StringType
+                        defaultValue = ""
+                    },
+                ),
+            ) { entry ->
                 // 启动页就是对话页时，系统返回键应该回首页而不是直接退出应用。
                 BackHandler(enabled = startDestination == Routes.CHAT) {
                     navController.navigate(Routes.HOME) {
@@ -453,6 +463,10 @@ fun UconomyApp(
                         navController.navigate(Routes.SETTINGS) { launchSingleTop = true }
                     },
                     // 只有「启动页是对话页」时顶栏才显示返回箭头；从抽屉进来走菜单按钮。
+                    // 漏记通知会带一句预填提问，进入对话页后自动发送。
+                    initialPrompt = entry.arguments
+                        ?.getString(Routes.ARG_PROMPT)
+                        ?.takeIf { it.isNotBlank() },
                     onBack = if (startDestination == Routes.CHAT) {
                         {
                             navController.navigate(Routes.HOME) {

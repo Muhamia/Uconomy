@@ -13,6 +13,7 @@ import com.uconomy.data.ai.ToolExecutor
 import com.uconomy.data.local.UconomyDatabase
 import com.uconomy.data.repository.LedgerRepository
 import com.uconomy.data.settings.AutoRecordSettings
+import com.uconomy.notification.AiMissedRecordWorker
 import com.uconomy.notification.DailyReminderRunner
 import com.uconomy.notification.ReminderNotifier
 import com.uconomy.notification.ReminderScheduler
@@ -62,7 +63,11 @@ class AppContainer(context: Context) {
     val reminderNotifier: ReminderNotifier by lazy { ReminderNotifier(applicationContext) }
 
     val reminderScheduler: ReminderScheduler by lazy {
-        ReminderScheduler(applicationContext, autoRecordSettings)
+        ReminderScheduler(applicationContext, autoRecordSettings) {
+            // 只开 AI 漏记、关掉自动记账时，闹钟仍要保留。
+            val ai = aiSettings.current
+            ai.enabled && ai.missedReminderEnabled && ai.privacyAccepted && secretStore.hasKey()
+        }
     }
 
     val dailyReminderRunner: DailyReminderRunner by lazy {
@@ -71,6 +76,15 @@ class AppContainer(context: Context) {
             settings = autoRecordSettings,
             notifier = reminderNotifier,
             scheduler = reminderScheduler,
+            scheduleAiMissedRecord = {
+                val ai = aiSettings.current
+                // 四道闸：总开关、漏记开关、隐私同意、已配置 Key。任一不满足都不排任务。
+                if (ai.enabled && ai.missedReminderEnabled && ai.privacyAccepted &&
+                    secretStore.hasKey()
+                ) {
+                    AiMissedRecordWorker.enqueue(applicationContext)
+                }
+            },
         )
     }
 

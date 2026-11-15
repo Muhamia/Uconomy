@@ -66,7 +66,13 @@ sealed interface BillsEvent {
 }
 
 sealed interface BillsEffect {
-    data object NavigateToAddBill : BillsEffect
+    /**
+     * 进入新增记账页。
+     *
+     * [initialTime] 是新增页的默认时间：日历视图选中某天时为该天 00:00，
+     * 其余情况为 0（由新增页回落到当前时间）。
+     */
+    data class NavigateToAddBill(val initialTime: Long = 0L) : BillsEffect
     data class NavigateToEditBill(val billId: Long) : BillsEffect
 }
 
@@ -140,7 +146,13 @@ class BillsViewModel(private val repository: LedgerRepository) : ViewModel() {
                 rebuild()
             }
 
-            BillsEvent.AddClicked -> _effects.trySend(BillsEffect.NavigateToAddBill)
+            BillsEvent.AddClicked -> {
+                val state = _uiState.value
+                // 日历视图选中某天时，默认时间取该天的 00:00——用户是在「看这一天」，补记的也就是这一天。
+                // 列表视图与搜索态没有可用的选中日期，传 0 让新增页回落到当前时间。
+                val initialTime = if (state.isSearching) 0L else state.selectedDay ?: 0L
+                _effects.trySend(BillsEffect.NavigateToAddBill(initialTime))
+            }
             is BillsEvent.BillClicked ->
                 _effects.trySend(BillsEffect.NavigateToEditBill(event.billId))
 

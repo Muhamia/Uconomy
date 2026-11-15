@@ -78,9 +78,66 @@ class ReminderNotifier(private val context: Context) {
         NotificationManagerCompat.from(context).cancel(NOTIFICATION_ID)
     }
 
+    /**
+     * 漏记提醒：独立渠道、独立 id，不与「待归类」互相覆盖。
+     *
+     * 文案由调用方决定（模型生成或本地模板兜底），这里只负责渲染与点击跳转。
+     * 点击直接进入 AI 会话并预填一句提问，用户不用自己组织语言。
+     */
+    fun ensureMissedRecordChannel() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
+        val channel = NotificationChannel(
+            CHANNEL_ID_MISSED,
+            "漏记提醒",
+            NotificationManager.IMPORTANCE_DEFAULT,
+        ).apply {
+            description = "根据你的记账习惯，提醒可能漏记的消费"
+        }
+        context.getSystemService(NotificationManager::class.java)
+            .createNotificationChannel(channel)
+    }
+
+    @SuppressLint("MissingPermission")
+    fun notifyMissedRecord(category: String, text: String): Boolean {
+        ensureMissedRecordChannel()
+        if (!canPostNotifications()) return false
+
+        val contentIntent = PendingIntent.getActivity(
+            context,
+            REQUEST_CODE_MISSED,
+            Intent(context, MainActivity::class.java).apply {
+                putExtra(
+                    MainActivity.EXTRA_START_ROUTE,
+                    Routes.chat("今天是不是有「$category」漏记了？"),
+                )
+                addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+            },
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+        )
+
+        val notification = NotificationCompat.Builder(context, CHANNEL_ID_MISSED)
+            .setSmallIcon(R.drawable.ic_notification)
+            .setContentTitle("可能漏记了一笔「$category」")
+            .setContentText(text)
+            .setStyle(NotificationCompat.BigTextStyle().bigText(text))
+            .setContentIntent(contentIntent)
+            .setAutoCancel(true)
+            .setPriority(NotificationCompat.PRIORITY_DEFAULT)
+            .build()
+
+        return runCatching {
+            NotificationManagerCompat.from(context)
+                .notify(NOTIFICATION_ID_MISSED, notification)
+        }.isSuccess
+    }
+
     private companion object {
         const val CHANNEL_ID = "daily_reminder"
         const val NOTIFICATION_ID = 1001
         const val REQUEST_CODE = 2001
+
+        const val CHANNEL_ID_MISSED = "missed_record"
+        const val NOTIFICATION_ID_MISSED = 1002
+        const val REQUEST_CODE_MISSED = 2002
     }
 }

@@ -1,4 +1,4 @@
-plugins {
+﻿plugins {
     alias(libs.plugins.android.application)
     alias(libs.plugins.kotlin.android)
     alias(libs.plugins.kotlin.compose)
@@ -93,6 +93,9 @@ dependencies {
     // AI 对话：OkHttp 负责 SSE 流式请求，kotlinx.serialization 解析请求/响应 JSON
     implementation(libs.okhttp)
     implementation(libs.kotlinx.serialization.json)
+
+    // 漏记提醒：AlarmManager 精确唤醒后交给 WorkManager 做带网络约束的后台任务
+    implementation(libs.androidx.work.runtime.ktx)
 
     testImplementation(libs.junit)
     testImplementation(libs.kotlinx.coroutines.test)
