@@ -1,4 +1,4 @@
-package com.uconomy.ui.settings
+﻿package com.uconomy.ui.settings
 
 import android.Manifest
 import android.app.TimePickerDialog
@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Menu
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -22,6 +23,7 @@ import androidx.compose.material3.ListItem
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Switch
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
@@ -37,6 +39,8 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
+import com.uconomy.data.ai.AiSettings
+import com.uconomy.data.ai.AiStartPage
 import com.uconomy.data.repository.LedgerRepository
 import com.uconomy.data.settings.AutoRecordSettings
 import com.uconomy.notification.NotificationAccess
@@ -49,12 +53,20 @@ fun SettingsRoute(
     repository: LedgerRepository,
     autoRecordSettings: AutoRecordSettings,
     reminderScheduler: ReminderScheduler,
+    aiSettings: AiSettings,
     onMenuClick: () -> Unit,
     onNavigateToCategories: () -> Unit,
     onNavigateToStats: () -> Unit,
+    onNavigateToAiConfig: () -> Unit,
+    onNavigateToAiMemory: () -> Unit,
 ) {
     val viewModel: SettingsViewModel = viewModel(
-        factory = SettingsViewModel.factory(autoRecordSettings, reminderScheduler, repository),
+        factory = SettingsViewModel.factory(
+            autoRecordSettings = autoRecordSettings,
+            reminderScheduler = reminderScheduler,
+            aiSettings = aiSettings,
+            repository = repository,
+        ),
     )
     val state by viewModel.uiState.collectAsStateWithLifecycle()
 
@@ -64,6 +76,8 @@ fun SettingsRoute(
         onMenuClick = onMenuClick,
         onNavigateToCategories = onNavigateToCategories,
         onNavigateToStats = onNavigateToStats,
+        onNavigateToAiConfig = onNavigateToAiConfig,
+        onNavigateToAiMemory = onNavigateToAiMemory,
     )
 }
 
@@ -75,9 +89,13 @@ fun SettingsScreen(
     onMenuClick: () -> Unit,
     onNavigateToCategories: () -> Unit,
     onNavigateToStats: () -> Unit,
+    onNavigateToAiConfig: () -> Unit,
+    onNavigateToAiMemory: () -> Unit,
 ) {
     val context = LocalContext.current
     val config = state.autoRecord
+    val ai = state.ai
+    var showStartPageDialog by remember { mutableStateOf(false) }
 
     // 通知使用权是系统级开关，用户可能刚从系统设置页返回，必须在 ON_RESUME 时重查，
     // 否则界面会一直显示“未授权”直到页面重建。
@@ -282,6 +300,91 @@ fun SettingsScreen(
                 }
             }
 
+            item(key = "ai_title") {
+                SectionTitle("AI")
+            }
+            item(key = "ai_enabled") {
+                SwitchItem(
+                    title = "AI 功能",
+                    supporting = "关闭后不发起任何网络请求，抽屉里的「AI 对话」入口也会隐藏",
+                    checked = ai.enabled,
+                    onCheckedChange = { onEvent(SettingsEvent.AiEnabledChanged(it)) },
+                )
+                HorizontalDivider()
+            }
+            if (ai.enabled) {
+                item(key = "ai_start_page") {
+                    ListItem(
+                        headlineContent = { Text("启动时打开") },
+                        supportingContent = {
+                            Text(
+                                if (ai.startPage == AiStartPage.CHAT) "AI 对话" else "首页",
+                            )
+                        },
+                        trailingContent = {
+                            Text(
+                                text = "›",
+                                style = MaterialTheme.typography.titleLarge,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        },
+                        modifier = Modifier.clickable { showStartPageDialog = true },
+                    )
+                    HorizontalDivider()
+                }
+                item(key = "ai_missed_reminder") {
+                    SwitchItem(
+                        title = "漏记提醒",
+                        supporting = "每天最多 1 次模型调用，时间跟随归类提醒；至少 7 天记录且有规律才会提醒",
+                        checked = ai.missedReminderEnabled,
+                        onCheckedChange = { onEvent(SettingsEvent.AiMissedReminderChanged(it)) },
+                    )
+                    HorizontalDivider()
+                }
+                item(key = "ai_api_config") {
+                    ListItem(
+                        headlineContent = { Text("API 配置") },
+                        supportingContent = { Text("接口地址、模型名称与 API Key") },
+                        trailingContent = {
+                            Text(
+                                text = "›",
+                                style = MaterialTheme.typography.titleLarge,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        },
+                        modifier = Modifier.clickable(onClick = onNavigateToAiConfig),
+                    )
+                    HorizontalDivider()
+                }
+                item(key = "ai_memory") {
+                    ListItem(
+                        headlineContent = { Text("AI 记忆") },
+                        supportingContent = { Text("查看和编辑 AI 记住的长期信息") },
+                        trailingContent = {
+                            Text(
+                                text = "›",
+                                style = MaterialTheme.typography.titleLarge,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        },
+                        modifier = Modifier.clickable(onClick = onNavigateToAiMemory),
+                    )
+                    HorizontalDivider()
+                }
+                item(key = "ai_usage") {
+                    ListItem(
+                        headlineContent = { Text("累计用量") },
+                        supportingContent = {
+                            Text(
+                                "输入 ${ai.totalPromptTokens} tokens · " +
+                                    "输出 ${ai.totalCompletionTokens} tokens（仅本机统计）",
+                            )
+                        },
+                    )
+                    HorizontalDivider()
+                }
+            }
+
             item(key = "general_title") {
                 SectionTitle("通用")
             }
@@ -317,6 +420,69 @@ fun SettingsScreen(
             }
         }
     }
+
+    if (showStartPageDialog) {
+        AlertDialog(
+            onDismissRequest = { showStartPageDialog = false },
+            title = { Text("启动时打开") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    StartPageOption(
+                        label = "首页",
+                        selected = ai.startPage == AiStartPage.HOME,
+                        onClick = {
+                            onEvent(SettingsEvent.AiStartPageChanged(AiStartPage.HOME))
+                            showStartPageDialog = false
+                        },
+                    )
+                    StartPageOption(
+                        label = "AI 对话",
+                        selected = ai.startPage == AiStartPage.CHAT,
+                        onClick = {
+                            onEvent(SettingsEvent.AiStartPageChanged(AiStartPage.CHAT))
+                            showStartPageDialog = false
+                        },
+                    )
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { showStartPageDialog = false }) { Text("关闭") }
+            },
+        )
+    }
+
+    if (state.askPrivacy) {
+        AlertDialog(
+            onDismissRequest = { onEvent(SettingsEvent.AiPrivacyDismissed) },
+            title = { Text("AI 隐私说明") },
+            text = {
+                Text(
+                    "开启后，你发送的文字与最近账单摘要会发送给你配置的模型服务商" +
+                        "（${ai.baseUrl}）。费用由你的账号承担。\n\n" +
+                        "账目本身仍只保存在本机；关闭 AI 功能后不会发起任何网络请求。",
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = { onEvent(SettingsEvent.AiPrivacyAccepted) }) {
+                    Text("同意并开启")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { onEvent(SettingsEvent.AiPrivacyDismissed) }) {
+                    Text("不同意")
+                }
+            },
+        )
+    }
+}
+
+@Composable
+private fun StartPageOption(label: String, selected: Boolean, onClick: () -> Unit) {
+    ListItem(
+        headlineContent = { Text(label) },
+        trailingContent = { if (selected) Text("✓") },
+        modifier = Modifier.clickable(onClick = onClick),
+    )
 }
 
 @Composable

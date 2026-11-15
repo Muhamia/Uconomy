@@ -6,9 +6,12 @@ import androidx.room.Room
 import androidx.room.RoomDatabase
 import androidx.room.migration.Migration
 import androidx.sqlite.db.SupportSQLiteDatabase
+import com.uconomy.data.local.dao.AiChatDao
 import com.uconomy.data.local.dao.BillDao
 import com.uconomy.data.local.dao.CategoryDao
 import com.uconomy.data.local.dao.NotificationEventDao
+import com.uconomy.data.local.entity.AiMessageEntity
+import com.uconomy.data.local.entity.AiSessionEntity
 import com.uconomy.data.local.entity.BillEntity
 import com.uconomy.data.local.entity.CategoryEntity
 import com.uconomy.data.local.entity.NotificationEventEntity
@@ -16,14 +19,20 @@ import com.uconomy.data.local.entity.NotificationEventEntity
 /**
  * 本地数据库。
  *
- * 版本策略：`version = 3`，schema JSON 会导出到 `app/schemas/`（见 `build.gradle.kts` 的
+ * 版本策略：`version = 4`，schema JSON 会导出到 `app/schemas/`（见 `build.gradle.kts` 的
  * `room.schemaLocation`），它是数据库的“契约快照”，升级时应连同迁移脚本一起提交。
  * 一旦需要升级，请编写 [androidx.room.migration.Migration]，**不要**用
  * `fallbackToDestructiveMigration()` 丢用户数据。
  */
 @Database(
-    entities = [BillEntity::class, CategoryEntity::class, NotificationEventEntity::class],
-    version = 3,
+    entities = [
+        BillEntity::class,
+        CategoryEntity::class,
+        NotificationEventEntity::class,
+        AiSessionEntity::class,
+        AiMessageEntity::class,
+    ],
+    version = 4,
     exportSchema = true,
 )
 abstract class UconomyDatabase : RoomDatabase() {
@@ -33,6 +42,8 @@ abstract class UconomyDatabase : RoomDatabase() {
     abstract fun categoryDao(): CategoryDao
 
     abstract fun notificationEventDao(): NotificationEventDao
+
+    abstract fun aiChatDao(): AiChatDao
 
     companion object {
 
@@ -171,13 +182,61 @@ abstract class UconomyDatabase : RoomDatabase() {
         }
 
         /**
+         * 3 → 4：新增 AI 会话与消息两张表。
+         *
+         * 纯新增，不改动 `bills` / `categories` / `notification_events`，旧数据零影响。
+         * SQL 里**不写 DEFAULT**：实体上没有 `@ColumnInfo(defaultValue = …)`，
+         * 写了会让 Room 的 schema 校验判定为不一致，迁移完成时直接抛
+         * “Migration didn't properly handle”。
+         */
+        val MIGRATION_3_4 = object : Migration(3, 4) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `ai_sessions` (
+                        `id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                        `title` TEXT NOT NULL,
+                        `summary` TEXT NOT NULL,
+                        `summaryUpToMessageId` INTEGER NOT NULL,
+                        `createdAt` INTEGER NOT NULL,
+                        `lastMessageAt` INTEGER NOT NULL
+                    )
+                    """.trimIndent(),
+                )
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS `index_ai_sessions_lastMessageAt` " +
+                        "ON `ai_sessions` (`lastMessageAt`)",
+                )
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `ai_messages` (
+                        `id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                        `sessionId` INTEGER NOT NULL,
+                        `role` TEXT NOT NULL,
+                        `content` TEXT NOT NULL,
+                        `toolCallsJson` TEXT,
+                        `toolCallId` TEXT,
+                        `actionsJson` TEXT,
+                        `archived` INTEGER NOT NULL,
+                        `createdAt` INTEGER NOT NULL
+                    )
+                    """.trimIndent(),
+                )
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS `index_ai_messages_sessionId_createdAt` " +
+                        "ON `ai_messages` (`sessionId`, `createdAt`)",
+                )
+            }
+        }
+
+        /**
          * 构建数据库，并挂上「首次创建时写入预设分类」的回调。
          *
          * 用 [Context.getApplicationContext]，避免持有 Activity 造成泄漏。
          */
         fun build(context: Context): UconomyDatabase =
             Room.databaseBuilder(context.applicationContext, UconomyDatabase::class.java, DATABASE_NAME)
-                .addMigrations(MIGRATION_1_2, MIGRATION_2_3)
+                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4)
                 .addCallback(PresetCategorySeeder)
                 .build()
 

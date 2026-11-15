@@ -1,6 +1,7 @@
-package com.uconomy.ui.navigation
+﻿package com.uconomy.ui.navigation
 
 import android.net.Uri
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.height
@@ -34,12 +35,21 @@ import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
+import com.uconomy.data.ai.AiRepository
+import com.uconomy.data.ai.AiSettings
+import com.uconomy.data.ai.AiStartPage
+import com.uconomy.data.ai.ChatClient
+import com.uconomy.data.ai.MemoryStore
+import com.uconomy.data.ai.SecretStore
 import com.uconomy.data.repository.LedgerRepository
 import com.uconomy.data.settings.AutoRecordSettings
 import com.uconomy.notification.ReminderScheduler
 import com.uconomy.ui.addbill.AddBillRoute
 import com.uconomy.ui.bills.BillsRoute
 import com.uconomy.ui.categories.CategoriesRoute
+import com.uconomy.ui.chat.AiConfigRoute
+import com.uconomy.ui.chat.AiMemoryRoute
+import com.uconomy.ui.chat.ChatRoute
 import com.uconomy.ui.classify.ClassifyRoute
 import com.uconomy.ui.editbill.EditBillRoute
 import com.uconomy.ui.home.HomeRoute
@@ -69,6 +79,15 @@ object Routes {
     const val EDIT_BILL = "edit_bill?billId={billId}"
     const val UNRECOGNIZED = "unrecognized"
 
+    /** AI 对话：sessionId 为 0 表示由页面自行选择最近会话。 */
+    const val CHAT = "chat"
+
+    /** AI 的接口地址 / 模型 / Key 配置页。 */
+    const val AI_CONFIG = "ai_config"
+
+    /** AI 长期记忆的查看 / 编辑页。 */
+    const val AI_MEMORY = "ai_memory"
+
     const val ARG_IS_INCOME = "isIncome"
     const val ARG_NOTE = "note"
     const val ARG_TIME = "time"
@@ -87,6 +106,8 @@ object Routes {
     fun classify(billId: Long): String = "classify?billId=$billId"
 
     fun editBill(billId: Long): String = "edit_bill?billId=$billId"
+
+    fun chat(): String = CHAT
 }
 
 /** 新增记账页从分类管理页接收「刚创建的分类名」的 SavedStateHandle key。 */
@@ -103,14 +124,19 @@ private data class DrawerDestination(
     val navigateTo: () -> String = { route },
 )
 
-private val drawerDestinations = listOf(
-    DrawerDestination(Routes.HOME, "首页"),
-    DrawerDestination(Routes.BILLS, "账单") { Routes.bills() },
-    DrawerDestination(Routes.PENDING, "待归类"),
-    DrawerDestination(Routes.SETTINGS, "设置"),
-)
-
-private val topLevelRoutes = drawerDestinations.map { it.route }.toSet()
+/**
+ * 抽屉入口。
+ *
+ * AI 关闭时**不出现**「AI 对话」——开关的语义是「彻底隐藏」，而不是灰掉。
+ * 其他页面不受影响，用户仍可正常记账。
+ */
+private fun drawerDestinations(aiEnabled: Boolean): List<DrawerDestination> = buildList {
+    add(DrawerDestination(Routes.HOME, "首页"))
+    add(DrawerDestination(Routes.BILLS, "账单") { Routes.bills() })
+    add(DrawerDestination(Routes.PENDING, "待归类"))
+    if (aiEnabled) add(DrawerDestination(Routes.CHAT, "AI 对话") { Routes.chat() })
+    add(DrawerDestination(Routes.SETTINGS, "设置"))
+}
 
 /**
  * 只在当前页面处于 RESUMED 时才执行返回。
@@ -134,6 +160,11 @@ fun UconomyApp(
     repository: LedgerRepository,
     autoRecordSettings: AutoRecordSettings,
     reminderScheduler: ReminderScheduler,
+    aiRepository: AiRepository,
+    aiSettings: AiSettings,
+    secretStore: SecretStore,
+    chatClient: ChatClient,
+    memoryStore: MemoryStore,
     // 从提醒通知点进来时的目标路由；null 表示正常启动。
     startRoute: String? = null,
     onStartRouteConsumed: () -> Unit = {},
@@ -143,6 +174,20 @@ fun UconomyApp(
     val backStackEntry by navController.currentBackStackEntryAsState()
     val currentRoute = backStackEntry?.destination?.route
     val scope = rememberCoroutineScope()
+
+    val aiConfig by aiSettings.config.collectAsStateWithLifecycle()
+    val destinations = drawerDestinations(aiConfig.enabled)
+    val topLevelRoutes = destinations.map { it.route }.toSet()
+
+    // 启动页只在首次组合时取快照：运行中改设置不应重建 NavHost 把返回栈清空。
+    val startDestination = remember {
+        val config = aiSettings.current
+        if (startRoute == null && config.enabled && config.startPage == AiStartPage.CHAT) {
+            Routes.CHAT
+        } else {
+            Routes.HOME
+        }
+    }
 
     // 抽屉角标要跟着待归类列表实时变化，所以直接订阅 Flow，不额外包一层 ViewModel。
     val pendingBills by remember(repository) { repository.pendingBills() }
@@ -199,7 +244,8 @@ fun UconomyApp(
 
     ModalNavigationDrawer(
         drawerState = drawerState,
-        gesturesEnabled = currentRoute in topLevelRoutes,
+        // 对话页内还有一个右侧会话抽屉，水平手势让给它；左抽屉在该页用顶栏菜单按钮打开。
+        gesturesEnabled = currentRoute in topLevelRoutes && currentRoute != Routes.CHAT,
         drawerContent = {
             ModalDrawerSheet {
                 Spacer(Modifier.height(24.dp))
@@ -215,7 +261,7 @@ fun UconomyApp(
                     modifier = Modifier.padding(horizontal = 24.dp, vertical = 4.dp),
                 )
                 Spacer(Modifier.height(12.dp))
-                drawerDestinations.forEach { destination ->
+                destinations.forEach { destination ->
                     val pendingCount = if (destination.route == Routes.PENDING) {
                         pendingBillCount
                     } else {
@@ -240,7 +286,7 @@ fun UconomyApp(
     ) {
         NavHost(
             navController = navController,
-            startDestination = Routes.HOME,
+            startDestination = startDestination,
             modifier = Modifier.fillMaxSize(),
         ) {
             composable(Routes.HOME) {
@@ -379,11 +425,58 @@ fun UconomyApp(
                     repository = repository,
                     autoRecordSettings = autoRecordSettings,
                     reminderScheduler = reminderScheduler,
+                    aiSettings = aiSettings,
                     onMenuClick = openDrawer,
                     onNavigateToCategories = {
                         navController.navigate(Routes.categories(isIncome = false))
                     },
                     onNavigateToStats = { navController.navigate(Routes.STATS) },
+                    onNavigateToAiConfig = { navController.navigate(Routes.AI_CONFIG) },
+                    onNavigateToAiMemory = { navController.navigate(Routes.AI_MEMORY) },
+                )
+            }
+            composable(Routes.CHAT) {
+                // 启动页就是对话页时，系统返回键应该回首页而不是直接退出应用。
+                BackHandler(enabled = startDestination == Routes.CHAT) {
+                    navController.navigate(Routes.HOME) {
+                        popUpTo(Routes.CHAT) { inclusive = true }
+                        launchSingleTop = true
+                    }
+                }
+                ChatRoute(
+                    aiRepository = aiRepository,
+                    aiSettings = aiSettings,
+                    secrets = secretStore,
+                    onMenuClick = openDrawer,
+                    onNavigateToAiConfig = { navController.navigate(Routes.AI_CONFIG) },
+                    onNavigateToSettings = {
+                        navController.navigate(Routes.SETTINGS) { launchSingleTop = true }
+                    },
+                    // 只有「启动页是对话页」时顶栏才显示返回箭头；从抽屉进来走菜单按钮。
+                    onBack = if (startDestination == Routes.CHAT) {
+                        {
+                            navController.navigate(Routes.HOME) {
+                                popUpTo(Routes.CHAT) { inclusive = true }
+                                launchSingleTop = true
+                            }
+                        }
+                    } else {
+                        null
+                    },
+                )
+            }
+            composable(Routes.AI_CONFIG) {
+                AiConfigRoute(
+                    settings = aiSettings,
+                    secrets = secretStore,
+                    client = chatClient,
+                    onBack = safeBack(navController),
+                )
+            }
+            composable(Routes.AI_MEMORY) {
+                AiMemoryRoute(
+                    memory = memoryStore,
+                    onBack = safeBack(navController),
                 )
             }
             composable(Routes.STATS) {

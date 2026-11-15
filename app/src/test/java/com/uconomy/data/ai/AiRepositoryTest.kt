@@ -1,0 +1,354 @@
+﻿package com.uconomy.data.ai
+
+import android.content.Context
+import android.util.Base64
+import androidx.test.core.app.ApplicationProvider
+import com.uconomy.data.local.entity.AiMessageEntity
+import com.uconomy.data.model.AiMessage
+import com.uconomy.data.model.Bill
+import com.uconomy.data.model.PendingAction
+import com.uconomy.data.model.dayOf
+import com.uconomy.data.repository.RepositoryTestBase
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.toList
+import kotlinx.coroutines.test.runTest
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Test
+import kotlinx.serialization.decodeFromString
+import kotlinx.serialization.json.Json
+
+/**
+ * 对话域端到端：发消息 → 工具调用 → 卡片落库 → 用户确认 → 账单出现。
+ *
+ * 用假 [ChatClient] 固定模型行为，工具执行与消息落库走真实的 Repository 与 Room。
+ */
+class AiRepositoryTest : RepositoryTestBase() {
+
+    private val context: Context get() = ApplicationProvider.getApplicationContext()
+
+    private class FakeCipher : KeyCipher {
+        override fun encrypt(plain: String): String =
+            Base64.encodeToString(plain.toByteArray(), Base64.NO_WRAP)
+
+        override fun decrypt(payload: String): String =
+            String(Base64.decode(payload, Base64.NO_WRAP))
+    }
+
+    private class FakeChatClient(private val rounds: List<List<ChatStreamEvent>>) : ChatClient {
+        var callCount = 0
+            private set
+
+        override fun stream(request: ChatRequest): Flow<ChatStreamEvent> = flow {
+            val events = rounds.getOrElse(callCount) { emptyList() }
+            callCount++
+            events.forEach { emit(it) }
+        }
+
+        override suspend fun ping(): Result<Unit> = Result.success(Unit)
+    }
+
+    private lateinit var settings: AiSettings
+    private lateinit var secrets: SecretStore
+    private val json = Json { ignoreUnknownKeys = true }
+
+    @Before
+    fun setUpAi() {
+        context.getSharedPreferences(AiSettings.FILE_NAME, Context.MODE_PRIVATE)
+            .edit().clear().commit()
+        settings = AiSettings(context)
+        secrets = SecretStore(context, FakeCipher())
+    }
+
+    private fun repository(client: ChatClient): AiRepository = AiRepository(
+        db = db,
+        ledger = repo,
+        settings = settings,
+        secrets = secrets,
+        engine = ChatEngine(
+            client = client,
+            executor = ToolExecutor(repository = repo, zone = zone, now = { now }),
+            contextBuilder = ContextBuilder(zone = zone, now = { now }),
+        ),
+        compressor = Compressor(client),
+        zone = zone,
+        now = { now },
+    )
+
+    private fun enableAi() {
+        settings.setEnabled(true)
+        settings.setPrivacyAccepted(true)
+        secrets.save("sk-test-key")
+    }
+
+    private fun addBillCall(arguments: String): ChatStreamEvent.ToolCallDelta =
+        ChatStreamEvent.ToolCallDelta(
+            index = 0,
+            id = "c0",
+            name = ToolRegistry.PROPOSE_ADD_BILL,
+            argumentsFragment = arguments,
+        )
+
+    private fun actionsOf(message: AiMessage): List<PendingAction> =
+        message.actionsJson?.let { json.decodeFromString<List<PendingAction>>(it) } ?: emptyList()
+
+    @Test
+    fun `发消息会保存用户与助手消息并更新标题`() = runTest {
+        enableAi()
+        val ai = repository(
+            FakeChatClient(
+                listOf(
+                    listOf(ChatStreamEvent.TextDelta("你好，我是记账助手"), ChatStreamEvent.Completed),
+                ),
+            ),
+        )
+        val sessionId = ai.ensureSession()
+
+        val events = ai.send(sessionId, "你好").toList()
+
+        assertTrue(events.any { it is ChatEvent.Done })
+        val messages = ai.messages(sessionId).first()
+        assertEquals(2, messages.size)
+        assertEquals(AiMessage.ROLE_USER, messages[0].role)
+        assertEquals("你好", messages[0].content)
+        assertEquals(AiMessage.ROLE_ASSISTANT, messages[1].role)
+        assertEquals("你好，我是记账助手", messages[1].content)
+
+        val session = ai.sessions().first().single()
+        assertEquals("你好", session.title)
+    }
+
+    @Test
+    fun `卡片确认后账单以 ai 来源落库`() = runTest {
+        enableAi()
+        val ai = repository(
+            FakeChatClient(
+                listOf(
+                    listOf(
+                        addBillCall(
+                            """{"amount":50,"category":"餐饮","is_income":false,"note":"午饭"}""",
+                        ),
+                        ChatStreamEvent.Completed,
+                    ),
+                    listOf(ChatStreamEvent.TextDelta("请确认"), ChatStreamEvent.Completed),
+                ),
+            ),
+        )
+        val sessionId = ai.ensureSession()
+
+        ai.send(sessionId, "昨天吃饭 50").toList()
+
+        val messages = ai.messages(sessionId).first()
+        val assistant = messages.last { it.role == AiMessage.ROLE_ASSISTANT }
+        val actions = actionsOf(assistant)
+        assertEquals(1, actions.size)
+        assertEquals(PendingAction.STATUS_PENDING, actions.single().status)
+
+        // 确认前不能有账单。
+        assertEquals(0, repo.billsBetween(dayOf(now, zone)).first().size)
+
+        val result = ai.confirmAction(assistant.id, 0)
+        assertTrue(result.isSuccess)
+
+        val bills = repo.billsBetween(dayOf(now, zone)).first()
+        assertEquals(1, bills.size)
+        assertEquals(50.0, bills.single().amount, 0.0001)
+        assertEquals("餐饮", bills.single().category)
+        assertEquals(Bill.SOURCE_AI, bills.single().source)
+        assertEquals("午饭", bills.single().note)
+
+        // 卡片状态回写为已确认，重复确认不再新增账单。
+        val updated = ai.messages(sessionId).first().first { it.id == assistant.id }
+        assertEquals(
+            PendingAction.STATUS_CONFIRMED,
+            actionsOf(updated).single().status,
+        )
+        assertTrue(ai.confirmAction(assistant.id, 0).isSuccess)
+        assertEquals(1, repo.billsBetween(dayOf(now, zone)).first().size)
+    }
+
+    @Test
+    fun `忽略卡片不会写账单`() = runTest {
+        enableAi()
+        val ai = repository(
+            FakeChatClient(
+                listOf(
+                    listOf(
+                        addBillCall("""{"amount":30,"category":"餐饮","is_income":false}"""),
+                        ChatStreamEvent.Completed,
+                    ),
+                    listOf(ChatStreamEvent.TextDelta("好的"), ChatStreamEvent.Completed),
+                ),
+            ),
+        )
+        val sessionId = ai.ensureSession()
+        ai.send(sessionId, "记 30").toList()
+
+        val assistant = ai.messages(sessionId).first().last { it.role == AiMessage.ROLE_ASSISTANT }
+        assertTrue(ai.dismissAction(assistant.id, 0).isSuccess)
+
+        assertEquals(0, repo.billsBetween(dayOf(now, zone)).first().size)
+        val updated = ai.messages(sessionId).first().first { it.id == assistant.id }
+        assertEquals(PendingAction.STATUS_DISMISSED, actionsOf(updated).single().status)
+    }
+
+    @Test
+    fun `改金额后确认使用新金额`() = runTest {
+        enableAi()
+        val ai = repository(
+            FakeChatClient(
+                listOf(
+                    listOf(
+                        addBillCall("""{"amount":268,"category":"餐饮","is_income":false}"""),
+                        ChatStreamEvent.Completed,
+                    ),
+                    listOf(ChatStreamEvent.TextDelta("请确认"), ChatStreamEvent.Completed),
+                ),
+            ),
+        )
+        val sessionId = ai.ensureSession()
+        ai.send(sessionId, "和老王吃饭 268 AA").toList()
+
+        val assistant = ai.messages(sessionId).first().last { it.role == AiMessage.ROLE_ASSISTANT }
+        val action = actionsOf(assistant).single()
+
+        assertTrue(ai.updateAction(assistant.id, 0, action.copy(amount = 134.0)).isSuccess)
+        assertTrue(ai.confirmAction(assistant.id, 0).isSuccess)
+
+        val bill = repo.billsBetween(dayOf(now, zone)).first().single()
+        assertEquals(134.0, bill.amount, 0.0001)
+    }
+
+    @Test
+    fun `未开启 AI 时直接失败且不写库`() = runTest {
+        val ai = repository(FakeChatClient(emptyList()))
+        val sessionId = ai.ensureSession()
+
+        val events = ai.send(sessionId, "你好").toList()
+
+        val failed = events.filterIsInstance<ChatEvent.Failed>().single()
+        assertTrue(failed.message.contains("未开启"))
+        assertTrue(ai.messages(sessionId).first().isEmpty())
+    }
+
+    @Test
+    fun `未配置 Key 时直接失败`() = runTest {
+        settings.setEnabled(true)
+        val ai = repository(FakeChatClient(emptyList()))
+        val sessionId = ai.ensureSession()
+
+        val events = ai.send(sessionId, "你好").toList()
+
+        val failed = events.filterIsInstance<ChatEvent.Failed>().single()
+        assertTrue(failed.message.contains("API Key"))
+    }
+
+    @Test
+    fun `ensureSession 复用最近会话而不是每次新建`() = runTest {
+        val ai = repository(FakeChatClient(emptyList()))
+
+        val first = ai.ensureSession()
+        val second = ai.ensureSession()
+
+        assertEquals(first, second)
+        assertEquals(1, ai.sessions().first().size)
+    }
+
+    @Test
+    fun `删除会话会连同消息一起删掉`() = runTest {
+        enableAi()
+        val ai = repository(
+            FakeChatClient(
+                listOf(listOf(ChatStreamEvent.TextDelta("在"), ChatStreamEvent.Completed)),
+            ),
+        )
+        val sessionId = ai.ensureSession()
+        ai.send(sessionId, "你好").toList()
+        assertFalse(ai.messages(sessionId).first().isEmpty())
+
+        ai.deleteSession(sessionId)
+
+        assertTrue(ai.sessions().first().isEmpty())
+        assertTrue(ai.messages(sessionId).first().isEmpty())
+    }
+
+    @Test
+    fun `压缩会写入摘要并归档旧消息`() = runTest {
+        enableAi()
+        val client = FakeChatClient(
+            listOf(listOf(ChatStreamEvent.TextDelta("早期对话摘要"), ChatStreamEvent.Completed)),
+        )
+        val ai = repository(client)
+        val sessionId = ai.ensureSession()
+
+        val dao = db.aiChatDao()
+        repeat(15) { index ->
+            dao.insertMessage(
+                AiMessageEntity(
+                    sessionId = sessionId,
+                    role = AiMessage.ROLE_USER,
+                    content = "第 $index 条",
+                    toolCallsJson = null,
+                    toolCallId = null,
+                    actionsJson = null,
+                    archived = false,
+                    createdAt = index.toLong() + 1,
+                ),
+            )
+        }
+
+        val result = ai.compress(sessionId)
+
+        assertTrue(result.isSuccess)
+        assertEquals(5, result.getOrThrow().archivedCount)
+        assertEquals("早期对话摘要", ai.sessions().first().single().summary)
+        // 上下文只剩最近 10 条；UI 仍能看到全部。
+        assertEquals(10, ai.activeMessageCount(sessionId))
+        assertEquals(15, ai.messages(sessionId).first().size)
+    }
+
+    @Test
+    fun `消息太少时压缩直接失败且不调用模型`() = runTest {
+        enableAi()
+        val client = FakeChatClient(emptyList())
+        val ai = repository(client)
+        val sessionId = ai.ensureSession()
+        val dao = db.aiChatDao()
+        repeat(3) { index ->
+            dao.insertMessage(
+                AiMessageEntity(
+                    sessionId = sessionId,
+                    role = AiMessage.ROLE_USER,
+                    content = "第 $index 条",
+                    toolCallsJson = null,
+                    toolCallId = null,
+                    actionsJson = null,
+                    archived = false,
+                    createdAt = index.toLong() + 1,
+                ),
+            )
+        }
+
+        val result = ai.compress(sessionId)
+
+        assertTrue(result.isFailure)
+        assertEquals(0, client.callCount)
+    }
+
+    @Test
+    fun `空输入不会产生任何消息`() = runTest {
+        enableAi()
+        val ai = repository(FakeChatClient(emptyList()))
+        val sessionId = ai.ensureSession()
+
+        val events = ai.send(sessionId, "   ").toList()
+
+        assertTrue(events.isEmpty())
+        assertTrue(ai.messages(sessionId).first().isEmpty())
+    }
+}

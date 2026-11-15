@@ -1,11 +1,11 @@
-# Uconomy · 记账 App（Compose 前端 + Room 后端）
+﻿# Uconomy · 记账 App（Compose 前端 + Room 后端）
 
 > 本仓库是一个**纯本地**记账 App：`data/` 是数据层（Room + Repository + Flow），`ui/` 是 Compose 前端。
 > 严格遵循 Android 官方 [应用架构指南](https://developer.android.google.cn/topic/architecture?hl=zh-cn)：
 > UI 只调用 Repository 的公开函数，不直接碰数据库。
 >
-> 当前进度：《5. 项目执行安排》第一至四阶段已完成——传统记账页面（首页 / 账单 / 账单搜索 / 新增记账 / 编辑记账 / 分类管理 / 设置 等）、通知自动记账（包括“无法识别”和“待归类”两条流程）、每日归类提醒。
-> 统计页仍是占位页面；AI 模块（第四章）接口未定义，因此未实现。
+> 当前进度：传统记账、通知自动记账、每日归类提醒均已完成；**AI 对话（Agent）切片 1、2 已落地**——抽屉「AI 对话」、多会话、流式回答、11 个工具（查账 / 统计 / 消费习惯 / 记账卡片 / 长期记忆）、API Key 加密配置、AI 开关与启动页设置。
+> 统计页仍是占位页面；AI 的会话压缩、记忆管理页、漏记提醒 Worker 在切片 3 / 4 实现，详见 [第 14 章](#14-ai-对话agent)。
 >
 > **要改自动记账 / 提醒相关代码，直接看 [第 13 章](#13-自动记账通知录入--待归类--每日提醒)**: 那里按调用顺序列了每个函数的作用与它在工作流中的位置。
 > **前台支付漏记已修复**（微信复用通知 id + 「已支」简写两个原因），修复过程与定位方法见 [13.9](#139-曾经漏记的原因已修复并实测通过)。
@@ -27,6 +27,7 @@
 - [11. 常见问题](#11-常见问题)
 - [12. 前端页面（Compose UI）](#12-前端页面compose-ui)
 - [13. 自动记账（通知录入 → 待归类 → 每日提醒）](#13-自动记账通知录入--待归类--每日提醒)
+- [14. AI 对话（Agent）](#14-ai-对话agent)
 - [附：设计书契约对照](#附设计书契约对照)
 
 ---
@@ -222,7 +223,17 @@ app/src/main/java/com/uconomy/
     │   ├── dao/NotificationEventDao.kt
     │   ├── Mappers.kt               # Entity ↔ 领域模型
     │   ├── PresetCategories.kt      # 预设分类清单
-    │   └── UconomyDatabase.kt       # @Database(version = 3) + 迁移 + 首次建库播种
+    │   └── UconomyDatabase.kt       # @Database(version = 4) + 迁移 + 首次建库播种
+    ├── ai/                          # AI 对话域（不碰 DAO，只经 LedgerRepository）
+    │   ├── AiSettings.kt            # 开关 / 启动页 / 模型配置 + token 用量
+    │   ├── SecretStore.kt           # Keystore AES-GCM 加密的 API Key
+    │   ├── ChatProtocol.kt          # OpenAI 兼容 DTO + SSE 解析 + tool_calls 合并
+    │   ├── ChatClient.kt            # OkHttp 流式请求 / 测试连接
+    │   ├── ToolRegistry.kt          # 暴露给模型的工具 schema
+    │   ├── ToolExecutor.kt          # 读直连仓库，写只产出待确认卡片
+    │   ├── ContextBuilder.kt        # system + 摘要 + 最近 10 条（保护工具调用完整性）
+    │   ├── ChatEngine.kt            # 工具循环（最多 5 轮）
+    │   └── AiRepository.kt          # 对话域唯一入口
     ├── settings/
     │   └── AutoRecordSettings.kt    # 自动记账设置（SharedPreferences + StateFlow）
     └── repository/
@@ -254,7 +265,8 @@ app/src/main/java/com/uconomy/
     ├── editbill/                    # 编辑记账：改分类/金额/时间/备注，可直接删除（账单页、首页条目进入）
     ├── categories/                  # 分类管理：预设与自定义分类均可改名/换图标/删除，图标支持自定义输入 emoji
     ├── stats/                       # 统计页占位
-    └── settings/                    # 设置：自动记账分组、通知自检、每日提醒、分类管理、统计入口
+    ├── chat/                        # AI 对话：消息流、待确认卡片、右侧会话抽屉、API 配置页
+    └── settings/                    # 设置：自动记账分组、AI 分组、通知自检、每日提醒、分类管理、统计入口
 
 app/src/test/java/com/uconomy/
 ├── data/local/MigrationTest.kt          # 用真实 v1/v2 库建表后交给 Room 打开
@@ -496,6 +508,7 @@ suspend fun purgeResolvedEventsBefore(cutoff: Long): Int  // 清理已处理事�
 | v1   | 初版：`bills` + `categories`（5 列，无图标）                                | 播种预设分类，末位为「其他」                               | —               |
 | v2   | **无**（`1.json` 与 `2.json` 的建表语句逐字相同）                           | 预设末位「其他」→「快递」/「兼职」，并同步改写引用它的账单 | `MIGRATION_1_2` |
 | v3   | `categories` 增 `emoji`；`bills` 增 `appSource`；新增 `notification_events` | 回填预设分类图标                                           | `MIGRATION_2_3` |
+| v4   | 新增 `ai_sessions`、`ai_messages` 两张表 | **无**（旧表一列未动） | `MIGRATION_3_4` |
 
 历史快照 `1.json` / `2.json` **不可再改**——它们代表已发布到用户设备上的真实结构，改了迁移测试就失去基准。`MIGRATION_2_3` 补列走 `ensureColumn`（先查 `PRAGMA table_info` 再决定是否 `ALTER TABLE`），对「已经带 `emoji` 的中间状态」同样安全，重复执行不报错。
 
@@ -505,6 +518,7 @@ suspend fun purgeResolvedEventsBefore(cutoff: Long): Int  // 清理已处理事�
 | --- | --- |
 | `MIGRATION_1_2` | 预设末位分类「其他」→「快递」/「兼职」，并同步账单里的 `category` |
 | `MIGRATION_2_3` | `categories` 增加 `emoji` 列并回填预设图标；`bills` 增加 `appSource` 列；新建 `notification_events` 表及其两个索引 |
+| `MIGRATION_3_4` | 新建 `ai_sessions` / `ai_messages` 两张表及各自索引；旧数据零影响 |
 
 改表结构时的固定步骤：Entity → Mappers → 领域模型 → `version + 1` + 新 `Migration` → `.addMigrations(...)` → 提交新 schema JSON。
 
@@ -586,11 +600,12 @@ sealed class UconomyException(message: String) : Exception(message) {
 
 ## 9. 测试
 
-当前 **202 个用例全部通过**（`LedgerRepositoryBillTest` 25 / `LedgerRepositoryCategoryTest` 22 / `NotificationParserTest` 18 /
+当前 **322 个用例全部通过**（`LedgerRepositoryBillTest` 25 / `LedgerRepositoryCategoryTest` 22 / `NotificationParserTest` 18 /
 `LedgerRepositoryIngestTest` 17 / `TimeRangesTest` 15 / `BillValidatorTest` 15 / `ReminderPlanTest` 14 /
-`AutoRecordSettingsTest` 9 / `EmojiIconTest` 8 / `BillSearchTest` 7 / `EditBillViewModelTest` 7 / `MigrationTest` 6 /
+`AutoRecordSettingsTest` 9 / `EmojiIconTest` 8 / `BillSearchTest` 7 / `EditBillViewModelTest` 7 / `MigrationTest` 7 /
 `StatisticsCalculatorTest` 6 / `NotificationScanLogTest` 6 / `LedgerRepositorySearchTest` 5 / `MoneyInputTest` 5 /
-`TextInputTest` 5 / `FormatTest` 4 / `BillsViewModelTest` 3 / `PendingViewModelTest` 3 / `HomeViewModelTest` 2），
+`TextInputTest` 5 / `FormatTest` 4 / `BillsViewModelTest` 3 / `PendingViewModelTest` 3 / `HomeViewModelTest` 2 /
+AI：`ToolExecutorTest` 31 / `SseParserTest` 11 / `AiRepositoryTest` 9 / `ContextBuilderTest` 9 / `ChatEngineTest` 6 / `SecretStoreTest` 7 / `AiSettingsTest` 7 / `ChatViewModelTest` 5 / `HabitAnalyzerTest` 9 / `MemoryStoreTest` 8 / `ToolRegistryTest` 7 / `CompressorTest` 8），
 全部在 JVM 上运行，无需模拟器。
 
 ```bash
@@ -1102,6 +1117,121 @@ val dedupeKey = "${incoming.notificationKey}|$postedTime"
 | `无法识别` | 文案解析不出来，去「无法识别」页补录，并把原文反馈 |
 | `判定无关` | 文本没有命中交易关键词 |
 | 没有这条通知 | 通知没到达（检查通知使用权、应用是否被系统限制） |
+
+---
+
+## 14. AI 对话（Agent）
+
+> 代码集中在 `data/ai/` 与 `ui/chat/`。AI 层**不碰 DAO**：读账走 `LedgerRepository` 的查询，
+> 写账一律先出「待确认卡片」，用户点确认后才由 `AiRepository` 调 Repository 落库。
+
+### 14.1 边界与开关
+
+| 约束 | 落点 |
+| --- | --- |
+| AI 只调 Repository | `ToolExecutor` 的读写全部经由 `LedgerRepository` |
+| 写账目必须用户确认 | `propose_*` 工具只产出 `PendingAction`，落库在 `AiRepository.confirmAction` |
+| 关闭 AI = 零网络 | 抽屉不显示「AI 对话」、`AiRepository.send` 直接返回、后台不排 Worker |
+| Key 不出设备 | Android Keystore AES-256-GCM 加密后存 prefs；备份规则排除 `ai_settings.xml` |
+| 模型协议单一 | 只实现 OpenAI Chat Completions 兼容（SSE + `tools`），一套代码覆盖 DeepSeek / 通义 / 华为云 MaaS / Ollama |
+
+### 14.2 数据模型（数据库 v4）
+
+**`ai_sessions`**：`id`、`title`、`summary`、`summaryUpToMessageId`、`createdAt`、`lastMessageAt`，索引 `(lastMessageAt)`。
+
+**`ai_messages`**：`id`、`sessionId`、`role`（user / assistant / tool / system）、`content`、
+`toolCallsJson`、`toolCallId`、`actionsJson`、`archived`、`createdAt`，索引 `(sessionId, createdAt)`。
+
+- 工具调用与卡片都以 JSON 文本落库：它们跟着模型协议变化，数据层只负责原样存取；
+- 所有消息查询**必须带 `sessionId`**，不提供「跨会话取最近 N 条」，避免多会话上下文串味；
+- `MIGRATION_3_4` 只建两张新表，不改动既有三张表；`4.json` 已随版本提交。
+
+### 14.3 一次对话的完整链路
+
+```
+ChatScreen ──send(text)──▶ ChatViewModel ──▶ AiRepository.send(sessionId, text)
+  1. 校验：AI 开关 / API Key / 非空输入
+  2. 取历史（插入前，避免同一条消息既进 history 又当 userInput）
+  3. 插入 user 消息；会话首条消息时用其内容改标题
+  4. 组装 WalletSnapshot（本月收支、本周支出、近 7 天 Top5、待归类数）与分类清单
+  5. ChatEngine.run：最多 5 轮「请求 → 工具 → 再请求」
+       ChatClient.stream（OkHttp + SSE，按 index 合并 tool_calls 增量）
+       ToolExecutor.execute（读工具查库；写工具只产出卡片）
+  6. 把 assistant / tool 消息与卡片一次性落库，累加 token 用量
+  7. 发 ChatEvent.Done，UI 由 Room 的 Flow 自动刷新
+```
+
+`ContextBuilder` 负责拼请求：system（人格 + 当前时间 + 钱包快照 + 分类 + 记忆 + 摘要 + 规则）、
+最近 10 条历史、本轮输入。两个必须处理的边界：
+
+1. 裁剪窗口不能把 assistant 的 `tool_calls` 与对应 `tool` 结果切开（否则服务端 400）；
+2. 进程被杀留下的「只有 tool_calls 没有结果」半截记录，整段丢弃。
+
+### 14.4 工具清单（11 个）
+
+| 工具 | 类型 | 说明 |
+| --- | --- | --- |
+| `list_bills` | 读 | 按日期区间查明细，最多 50 条，超出提示缩小范围 |
+| `summarize` | 读 | 区间收入 / 支出 / 结余 |
+| `category_breakdown` | 读 | 分类金额降序 + 占比 |
+| `trend` | 读 | 按日 / 周 / 月分桶的收支趋势 |
+| `search_bills` | 读 | 关键字搜备注 / 分类 / 金额 / 日期 |
+| `list_categories` | 读 | 现有分类与图标（防止模型自造分类） |
+| `spending_habits` | 读 | 系统算出的消费习惯（≥7 天数据、≥70% 天数、日均≥1 条） |
+| `propose_add_bill` | 写 | 生成新增卡片；校验金额、分类、备注，日期默认今天 / 历史日期 12:00 |
+| `propose_update_bill` | 写 | 生成修改卡片；只能改金额 / 分类 / 时间 / 备注，不能改收支方向 |
+| `propose_delete_bill` | 写 | 生成删除卡片，必须二次确认 |
+| `write_memory` | 记忆 | 直接写 `ai_memory/profile.md`（4KB 上限），并注入下一轮 system prompt |
+
+写工具全部以 `propose_` 开头，测试会检查这个前缀——它提醒模型「这不是落库，只是准备了一张卡片」。
+
+### 14.5 待确认卡片
+
+状态机：`pending → confirmed / dismissed`，随 assistant 消息一起持久化，杀掉进程再回来仍可确认。
+
+- 三种卡片：新增 / 修改（`secondaryContainer`）、删除（`errorContainer`，必须二次确认）；
+- 卡片展示金额、分类、时间、备注；**金额可改**（AA、折扣、多笔合计是幻觉高发点）；
+- 确认失败（分类被删、账单不存在）时保持 `pending` 并提示原因，用户可改后重试；
+- 已确认的卡片显示「已记账」且不可再点，重复确认不会重复写账。
+
+### 14.6 工具调用链展示
+
+每条带 `tool_calls` 的 assistant 消息下方有「查看工具调用（N）」，展开能看到工具名、原始参数与
+返回结果；出错的工具用错误色标出。这既是调试入口，也是参赛演示时证明「数字来自本地账本」的证据。
+
+### 14.7 记忆与压缩
+
+**记忆**（`ai_memory/profile.md`）：
+
+- 只存代码算不出来的信息（预算、房租、偏好）；消费习惯由 `spending_habits` 实时算，不写进记忆；
+- 设置 → AI → AI 记忆可直接编辑，4KB 上限，超限拒绝保存而不是静默截断；
+- AI 通过 `write_memory` 覆盖写入，每次覆盖前留备份，页面提供「撤销上次保存」；
+- 每轮对话把记忆全文注入 system prompt，所以它必须短而准。
+
+**手动压缩**（对话页顶栏刷新图标）：
+
+- 保留最近 10 条原文，更早的消息交给模型总结成摘要；
+- 摘要显示在消息列表顶部，默认三行、可展开；
+- 压缩边界不会落在工具往返中间——`assistant(tool_calls)` 与其 `tool` 结果永远同进同出；
+- 压缩会调用一次模型，因此先弹确认并提示费用。
+
+### 14.8 设置项
+
+| 设置项 | 行为 |
+| --- | --- |
+| AI 功能 | 关闭后隐藏抽屉入口、停止一切网络；Key / 会话 / 记忆保留 |
+| 启动时打开 | 首页 / AI 对话；关闭 AI 时自动回退首页 |
+| 漏记提醒 | 开关 + 「每天最多 1 次调用」说明（Worker 在切片 4 实现） |
+| API 配置 | `baseUrl` / `model` / `apiKey` + 四个厂商预设 + 测试连接 + 清除 |
+| AI 记忆 | 查看 / 编辑 / 清空 / 撤销 `ai_memory/profile.md` |
+| 累计用量 | 只读展示输入/输出 token（仅本机统计） |
+| 隐私同意 | 首次开启时弹一次；未同意不联网 |
+
+### 14.9 已知边界
+
+- 漏记提醒 Worker 尚未实现（切片 4）；
+- 卡片只支持改金额，分类与时间只读：分类由 system prompt 的枚举约束，时间错误可直接忽略卡片重说；
+- 不做离线演示兜底，现场演示完全依赖模型服务。
 
 ---
 

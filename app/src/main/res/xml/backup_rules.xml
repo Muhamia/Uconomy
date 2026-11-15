@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+    Android 11 及以下的备份规则。
+
+    ai_settings.xml 里存着 API Key 的密文：换机后 Keystore 里的密钥并不会跟着迁移，
+    密文在新设备上本来就是废数据，但它属于不该离开设备的信息，直接排除。
+-->
+<full-backup-content>
+    <exclude
+        domain="sharedpref"
+        path="ai_settings.xml" />
+</full-backup-content>

@@ -41,7 +41,7 @@ class MigrationTest {
     }
 
     @Test
-    fun `v1 升级到 v3 结构必须与当前 Entity 一致`() {
+    fun `v1 升级到 v4 结构必须与当前 Entity 一致`() {
         openAt(version = 1) { it.execV1Schema() }
 
         // 关键断言：Room 会在 onUpgrade 末尾校验 schema，缺列会直接抛异常。
@@ -55,6 +55,8 @@ class MigrationTest {
             ),
             columns("notification_events"),
         )
+        assertEquals(AI_MESSAGE_COLUMNS, columns("ai_messages"))
+        assertEquals(AI_SESSION_COLUMNS, columns("ai_sessions"))
     }
 
     @Test
@@ -79,12 +81,27 @@ class MigrationTest {
     }
 
     @Test
-    fun `v2 升级到 v3 结构必须与当前 Entity 一致`() {
+    fun `v2 升级到 v4 结构必须与当前 Entity 一致`() {
         // v2 只是数据迁移，结构仍是 v1 的 5 列 categories。
         openAt(version = 2) { it.execV1Schema() }
 
         assertTrue("emoji" in columns("categories"))
         assertTrue("appSource" in columns("bills"))
+        assertEquals(AI_SESSION_COLUMNS, columns("ai_sessions"))
+    }
+
+    @Test
+    fun `v3 升级到 v4 只新增 AI 表且旧账单不受影响`() {
+        openAt(version = 3) { it.execV3Schema() }
+
+        assertEquals(AI_MESSAGE_COLUMNS, columns("ai_messages"))
+        assertEquals(AI_SESSION_COLUMNS, columns("ai_sessions"))
+        // 迁移只建表，不许碰账单与分类。
+        assertEquals(
+            listOf("10.0", "20.0"),
+            rawQuery("SELECT amount FROM bills ORDER BY id") { it.getString(0) },
+        )
+        assertEquals(5, rawQuery("SELECT name FROM categories") { it.getString(0) }.size)
     }
 
     @Test
@@ -122,9 +139,46 @@ class MigrationTest {
         // 真实 v1 的分类表没有 emoji：这条断言防止把 emoji 塞回历史版本掩盖迁移缺失。
         assertTrue("v1 的 categories 不应包含 emoji", "`emoji`" !in v1)
         assertTrue("v3 的 categories 应包含 emoji", "`emoji`" in v3)
+        // v4 只是新增 AI 两张表，历史结构与 v3 的旧表必须逐字保留。
+        // 注意 `createSql` 里用的是 `${TABLE_NAME}` 占位符，表名只出现在 tableName 字段。
+        val v4 = File(dir, "4.json").readText()
+        assertTrue("v4 应包含 ai_sessions 表", "\"tableName\": \"ai_sessions\"" in v4)
+        assertTrue("v3 不应包含 ai_sessions 表", "\"tableName\": \"ai_sessions\"" !in v3)
     }
 
     // —— 测试脚手架 ——
+
+    /** v4 新增表的列顺序，必须与 Entity 声明顺序一致。 */
+    private val AI_MESSAGE_COLUMNS = listOf(
+        "id", "sessionId", "role", "content",
+        "toolCallsJson", "toolCallId", "actionsJson", "archived", "createdAt",
+    )
+
+    private val AI_SESSION_COLUMNS = listOf(
+        "id", "title", "summary", "summaryUpToMessageId", "createdAt", "lastMessageAt",
+    )
+
+    /** 真实 v3 结构 = v1 + `categories.emoji` + `bills.appSource` + `notification_events`。 */
+    private fun SupportSQLiteDatabase.execV3Schema() {
+        execV1Schema()
+        execSQL("ALTER TABLE `categories` ADD COLUMN `emoji` TEXT NOT NULL DEFAULT ''")
+        execSQL("ALTER TABLE `bills` ADD COLUMN `appSource` TEXT")
+        execSQL(
+            "CREATE TABLE IF NOT EXISTS `notification_events` (" +
+                "`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `notificationKey` TEXT NOT NULL, " +
+                "`appSource` TEXT NOT NULL, `packageName` TEXT NOT NULL, `title` TEXT NOT NULL, " +
+                "`text` TEXT NOT NULL, `postedTime` INTEGER NOT NULL, `outcome` TEXT NOT NULL, " +
+                "`billId` INTEGER, `createdAt` INTEGER NOT NULL)",
+        )
+        execSQL(
+            "CREATE UNIQUE INDEX IF NOT EXISTS `index_notification_events_notificationKey` " +
+                "ON `notification_events` (`notificationKey`)",
+        )
+        execSQL(
+            "CREATE INDEX IF NOT EXISTS `index_notification_events_outcome_postedTime` " +
+                "ON `notification_events` (`outcome`, `postedTime`)",
+        )
+    }
 
     /** 用真实 v1 结构建库（`user_version` = [version]），再用正式配置交给 Room 打开。 */
     private fun openAt(version: Int, schema: (SupportSQLiteDatabase) -> Unit): UconomyDatabase {
@@ -144,7 +198,11 @@ class MigrationTest {
         FrameworkSQLiteOpenHelperFactory().create(config).use { it.writableDatabase }
 
         return Room.databaseBuilder(context, UconomyDatabase::class.java, file.absolutePath)
-            .addMigrations(UconomyDatabase.MIGRATION_1_2, UconomyDatabase.MIGRATION_2_3)
+            .addMigrations(
+                UconomyDatabase.MIGRATION_1_2,
+                UconomyDatabase.MIGRATION_2_3,
+                UconomyDatabase.MIGRATION_3_4,
+            )
             .allowMainThreadQueries()
             .build()
             .also {

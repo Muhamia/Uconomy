@@ -1,6 +1,15 @@
-package com.uconomy.di
+﻿package com.uconomy.di
 
 import android.content.Context
+import com.uconomy.data.ai.AiRepository
+import com.uconomy.data.ai.AiSettings
+import com.uconomy.data.ai.ChatClient
+import com.uconomy.data.ai.ChatEngine
+import com.uconomy.data.ai.Compressor
+import com.uconomy.data.ai.OpenAiChatClient
+import com.uconomy.data.ai.MemoryStore
+import com.uconomy.data.ai.SecretStore
+import com.uconomy.data.ai.ToolExecutor
 import com.uconomy.data.local.UconomyDatabase
 import com.uconomy.data.repository.LedgerRepository
 import com.uconomy.data.settings.AutoRecordSettings
@@ -62,6 +71,35 @@ class AppContainer(context: Context) {
             settings = autoRecordSettings,
             notifier = reminderNotifier,
             scheduler = reminderScheduler,
+        )
+    }
+
+    // ---- AI ----
+
+    /** AI 总开关、模型配置与启动页设置。设置页、对话页、后台 Worker 共用同一实例。 */
+    val aiSettings: AiSettings by lazy { AiSettings(applicationContext) }
+
+    /** API Key 的加密存取；Key 明文不进入内存快照，也不写日志。 */
+    val secretStore: SecretStore by lazy { SecretStore(applicationContext) }
+
+    /** 长期记忆文件（ai_memory/profile.md）。切片 2 起由 write_memory 工具写入。 */
+    val memoryStore: MemoryStore by lazy { MemoryStore(applicationContext) }
+
+    val chatClient: ChatClient by lazy { OpenAiChatClient(aiSettings, secretStore) }
+
+    /**
+     * 对话域入口。和 [ledgerRepository] 一样只创建一次：
+     * 它持有 DAO 与引擎，重复创建会让 Room 的 Flow 各自监听不同实例。
+     */
+    val aiRepository: AiRepository by lazy {
+        AiRepository(
+            db = database,
+            ledger = ledgerRepository,
+            settings = aiSettings,
+            secrets = secretStore,
+            engine = ChatEngine(chatClient, ToolExecutor(ledgerRepository, memoryStore)),
+            memoryStore = memoryStore,
+            compressor = Compressor(chatClient),
         )
     }
 }

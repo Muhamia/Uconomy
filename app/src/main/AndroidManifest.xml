@@ -18,9 +18,17 @@
 
     <!-- 重启后重新排闹钟：AlarmManager 的闹钟在重启后会全部清空。 -->
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
+
+    <!--
+        AI 对话与漏记提醒：只有用户开启 AI 并配置了自己的 API Key 后才会发起请求，
+        关闭开关时全程零网络访问。
+    -->
+    <uses-permission android:name="android.permission.INTERNET" />
     <application
         android:name=".UconomyApplication"
         android:allowBackup="true"
+        android:dataExtractionRules="@xml/data_extraction_rules"
+        android:fullBackupContent="@xml/backup_rules"
         android:icon="@mipmap/ic_launcher"
         android:label="Uconomy"
         android:roundIcon="@mipmap/ic_launcher_round"

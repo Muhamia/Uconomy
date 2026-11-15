@@ -3,6 +3,10 @@ package com.uconomy.data.local
 import com.uconomy.data.local.entity.BillEntity
 import com.uconomy.data.local.entity.CategoryEntity
 import com.uconomy.data.local.entity.NotificationEventEntity
+import com.uconomy.data.local.entity.AiMessageEntity
+import com.uconomy.data.local.entity.AiSessionEntity
+import com.uconomy.data.model.AiMessage
+import com.uconomy.data.model.AiSession
 import com.uconomy.data.model.Bill
 import com.uconomy.data.model.Category
 import com.uconomy.data.model.NotificationEvent
@@ -58,5 +62,47 @@ internal fun NotificationEventEntity.toDomain(): NotificationEvent = Notificatio
     postedTime = postedTime,
     outcome = outcome,
     billId = billId,
+    createdAt = createdAt,
+)
+
+internal fun AiSessionEntity.toDomain(): AiSession = AiSession(
+    id = id,
+    title = title,
+    summary = summary,
+    summaryUpToMessageId = summaryUpToMessageId,
+    createdAt = createdAt,
+    lastMessageAt = lastMessageAt,
+)
+
+internal fun AiSession.toEntity(): AiSessionEntity = AiSessionEntity(
+    id = id,
+    title = title,
+    summary = summary,
+    summaryUpToMessageId = summaryUpToMessageId,
+    createdAt = createdAt,
+    lastMessageAt = lastMessageAt,
+)
+
+internal fun AiMessageEntity.toDomain(): AiMessage = AiMessage(
+    id = id,
+    sessionId = sessionId,
+    role = role,
+    content = content,
+    toolCallsJson = toolCallsJson,
+    toolCallId = toolCallId,
+    actionsJson = actionsJson,
+    archived = archived,
+    createdAt = createdAt,
+)
+
+internal fun AiMessage.toEntity(): AiMessageEntity = AiMessageEntity(
+    id = id,
+    sessionId = sessionId,
+    role = role,
+    content = content,
+    toolCallsJson = toolCallsJson,
+    toolCallId = toolCallId,
+    actionsJson = actionsJson,
+    archived = archived,
     createdAt = createdAt,
 )

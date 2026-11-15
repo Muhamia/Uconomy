@@ -44,6 +44,11 @@ class MainActivity : ComponentActivity() {
                     repository = repository,
                     autoRecordSettings = container.autoRecordSettings,
                     reminderScheduler = container.reminderScheduler,
+                    aiRepository = container.aiRepository,
+                    aiSettings = container.aiSettings,
+                    secretStore = container.secretStore,
+                    chatClient = container.chatClient,
+                    memoryStore = container.memoryStore,
                     startRoute = startRoute,
                     onStartRouteConsumed = { startRoute = null },
                 )
