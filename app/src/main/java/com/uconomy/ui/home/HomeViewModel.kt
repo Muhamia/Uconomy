@@ -46,6 +46,8 @@ data class HomeUiState(
 
 sealed interface HomeEvent {
     data object AddClicked : HomeEvent
+    /** 点击搜索入口：跳到账单页并直接聚焦搜索框，搜索逻辑只在账单页维护一份。 */
+    data object SearchClicked : HomeEvent
     data class FilterChanged(val filter: BillFilter) : HomeEvent
     data class SortChanged(val sort: BillSort) : HomeEvent
     /** 点击账单条目：直接进入该条目的编辑页，不再弹「修改 / 删除」菜单。 */
@@ -55,6 +57,7 @@ sealed interface HomeEvent {
 
 sealed interface HomeEffect {
     data object NavigateToAddBill : HomeEffect
+    data object OpenSearch : HomeEffect
     data class NavigateToEditBill(val billId: Long) : HomeEffect
 }
 
@@ -96,6 +99,7 @@ class HomeViewModel(private val repository: LedgerRepository) : ViewModel() {
     fun onEvent(event: HomeEvent) {
         when (event) {
             HomeEvent.AddClicked -> _effects.trySend(HomeEffect.NavigateToAddBill)
+            HomeEvent.SearchClicked -> _effects.trySend(HomeEffect.OpenSearch)
             HomeEvent.ErrorShown -> _uiState.update { it.copy(errorMessage = null) }
             is HomeEvent.FilterChanged -> _uiState.update { state ->
                 state.copy(

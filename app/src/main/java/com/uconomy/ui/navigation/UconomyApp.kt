@@ -53,7 +53,9 @@ import kotlinx.coroutines.launch
 
 object Routes {
     const val HOME = "home"
-    const val BILLS = "bills"
+
+    /** 账单页。[focusSearch] 为 true 时进入页面直接聚焦搜索框（首页搜索入口使用）。 */
+    const val BILLS = "bills?focusSearch={focusSearch}"
     const val PENDING = "pending"
     const val SETTINGS = "settings"
     const val STATS = "stats"
@@ -72,8 +74,11 @@ object Routes {
     const val ARG_TIME = "time"
     const val ARG_EVENT_ID = "eventId"
     const val ARG_BILL_ID = "billId"
+    const val ARG_FOCUS_SEARCH = "focusSearch"
 
     fun categories(isIncome: Boolean): String = "categories?isIncome=$isIncome"
+
+    fun bills(focusSearch: Boolean = false): String = "bills?focusSearch=$focusSearch"
 
     fun addBill(note: String = "", time: Long = 0L, eventId: Long = 0L): String =
         // 备注里可能出现 &、#、换行等字符，必须编码后再拼进路由，否则参数会被截断。
@@ -91,11 +96,16 @@ const val CREATED_CATEGORY_KEY = "created_category"
 const val CLASSIFIED_BILL_ID_KEY = "classified_bill_id"
 const val CLASSIFIED_CATEGORY_KEY = "classified_category"
 
-private data class DrawerDestination(val route: String, val label: String)
+private data class DrawerDestination(
+    val route: String,
+    val label: String,
+    /** 抽屉实际导航用的地址：带可选参数的路由需要填充默认值才能 navigate。 */
+    val navigateTo: () -> String = { route },
+)
 
 private val drawerDestinations = listOf(
     DrawerDestination(Routes.HOME, "首页"),
-    DrawerDestination(Routes.BILLS, "账单"),
+    DrawerDestination(Routes.BILLS, "账单") { Routes.bills() },
     DrawerDestination(Routes.PENDING, "待归类"),
     DrawerDestination(Routes.SETTINGS, "设置"),
 )
@@ -214,7 +224,7 @@ fun UconomyApp(
                     NavigationDrawerItem(
                         label = { Text(destination.label) },
                         selected = currentRoute == destination.route,
-                        onClick = { navigateToTopLevel(destination.route) },
+                        onClick = { navigateToTopLevel(destination.navigateTo()) },
                         // 待归类条数直接标在抽屉上：自动记账是后台产生的，
                         // 用户不主动进来就不知道有东西待处理。
                         badge = if (pendingCount > 0) {
@@ -241,9 +251,23 @@ fun UconomyApp(
                     onNavigateToEditBill = { billId ->
                         navController.navigate(Routes.editBill(billId))
                     },
+                    // 首页只放搜索入口：跳过去即聚焦搜索框，之后的输入/范围选择都在账单页完成。
+                    onNavigateToBillsSearch = {
+                        navController.navigate(Routes.bills(focusSearch = true)) {
+                            launchSingleTop = true
+                        }
+                    },
                 )
             }
-            composable(Routes.BILLS) {
+            composable(
+                route = Routes.BILLS,
+                arguments = listOf(
+                    navArgument(Routes.ARG_FOCUS_SEARCH) {
+                        type = NavType.BoolType
+                        defaultValue = false
+                    },
+                ),
+            ) { entry ->
                 BillsRoute(
                     repository = repository,
                     onMenuClick = openDrawer,
@@ -251,6 +275,9 @@ fun UconomyApp(
                     onNavigateToEditBill = { billId ->
                         navController.navigate(Routes.editBill(billId))
                     },
+                    focusSearch = entry.arguments?.getBoolean(Routes.ARG_FOCUS_SEARCH) ?: false,
+                    // 首页跳过来的账单页要能一键回首页：键盘弹出时系统返回键只收键盘，用户会以为回不去。
+                    onBack = safeBack(navController),
                 )
             }
             composable(Routes.PENDING) { entry ->

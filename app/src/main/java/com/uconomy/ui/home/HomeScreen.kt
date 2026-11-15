@@ -44,6 +44,7 @@ import com.uconomy.data.model.Summary
 import com.uconomy.data.repository.LedgerRepository
 import com.uconomy.ui.common.showTransientMessage
 import com.uconomy.ui.common.BillRow
+import com.uconomy.ui.common.BillSearchEntry
 import com.uconomy.ui.common.CategoryPieChart
 import com.uconomy.ui.common.TrendLineChart
 import com.uconomy.ui.common.formatAmount
@@ -54,6 +55,7 @@ fun HomeRoute(
     onMenuClick: () -> Unit,
     onNavigateToAddBill: () -> Unit,
     onNavigateToEditBill: (billId: Long) -> Unit,
+    onNavigateToBillsSearch: () -> Unit,
 ) {
     val viewModel: HomeViewModel = viewModel(factory = HomeViewModel.factory(repository))
     val state by viewModel.uiState.collectAsStateWithLifecycle()
@@ -62,6 +64,7 @@ fun HomeRoute(
         viewModel.effects.collect { effect ->
             when (effect) {
                 HomeEffect.NavigateToAddBill -> onNavigateToAddBill()
+                HomeEffect.OpenSearch -> onNavigateToBillsSearch()
                 is HomeEffect.NavigateToEditBill -> onNavigateToEditBill(effect.billId)
             }
         }
@@ -157,6 +160,9 @@ fun HomeScreen(
                     )
                 }
             }
+
+            // 搜索入口只负责跳转：真正的搜索与结果展示都放在账单页，避免两套口径。
+            BillSearchEntry(onClick = { onEvent(HomeEvent.SearchClicked) })
 
             Row(
                 modifier = Modifier

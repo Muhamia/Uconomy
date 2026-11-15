@@ -13,6 +13,7 @@ private val zone: ZoneId
     get() = ZoneId.systemDefault()
 
 private val timeFormatter = DateTimeFormatter.ofPattern("HH:mm")
+private val shortDateTimeFormatter = DateTimeFormatter.ofPattern("MM/dd HH:mm")
 private val dateTimeFormatter = DateTimeFormatter.ofPattern("yyyy/MM/dd HH:mm")
 private val monthDayFormatter = DateTimeFormatter.ofPattern("M月d日")
 private val monthTitleFormatter = DateTimeFormatter.ofPattern("yyyy年M月")
@@ -46,6 +47,10 @@ fun formatSignedAmount(value: Double, isIncome: Boolean): String =
 /** 时间展示：`HH:mm`。 */
 fun formatTime(millis: Long): String =
     timeFormatter.format(Instant.ofEpochMilli(millis).atZone(zone))
+
+/** 跨天列表用：`11/13 12:30`，搜索结果为平铺列表、不带日期分组时用。 */
+fun formatShortDateTime(millis: Long): String =
+    shortDateTimeFormatter.format(Instant.ofEpochMilli(millis).atZone(zone))
 
 /** 完整时间展示：`2026/11/13 12:30`，用于新增记账的时间选择。 */
 fun formatDateTime(millis: Long): String =

@@ -28,6 +28,7 @@ import com.uconomy.data.model.Category
  * 账单列表的通用行：分类图标 + 分类名 + 备注/时间 + 金额，可选右侧操作区。
  *
  * 待归类条目的 [Bill.category] 为空串，这里统一显示为「未归类」。
+ * [showDate] 为 true 时副标题时间带日期（搜索结果跨天平铺展示，不按天分组）。
  */
 @Composable
 fun BillRow(
@@ -35,6 +36,7 @@ fun BillRow(
     emoji: String?,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
+    showDate: Boolean = false,
     trailing: (@Composable () -> Unit)? = null,
 ) {
     val scheme = MaterialTheme.colorScheme
@@ -87,7 +89,7 @@ fun BillRow(
             }
             val subtitle = listOfNotNull(
                 bill.note.takeIf { it.isNotBlank() },
-                formatTime(bill.time),
+                if (showDate) formatShortDateTime(bill.time) else formatTime(bill.time),
             ).joinToString(" · ")
             Text(
                 text = subtitle,

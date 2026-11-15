@@ -4,7 +4,7 @@
 > 严格遵循 Android 官方 [应用架构指南](https://developer.android.google.cn/topic/architecture?hl=zh-cn)：
 > UI 只调用 Repository 的公开函数，不直接碰数据库。
 >
-> 当前进度：《5. 项目执行安排》第一至四阶段已完成——传统记账页面（首页 / 账单 / 新增记账 / 编辑记账 / 分类管理 / 设置 等）、通知自动记账（包括“无法识别”和“待归类”两条流程）、每日归类提醒。
+> 当前进度：《5. 项目执行安排》第一至四阶段已完成——传统记账页面（首页 / 账单 / 账单搜索 / 新增记账 / 编辑记账 / 分类管理 / 设置 等）、通知自动记账（包括“无法识别”和“待归类”两条流程）、每日归类提醒。
 > 统计页仍是占位页面；AI 模块（第四章）接口未定义，因此未实现。
 >
 > **要改自动记账 / 提醒相关代码，直接看 [第 13 章](#13-自动记账通知录入--待归类--每日提醒)**: 那里按调用顺序列了每个函数的作用与它在工作流中的位置。
@@ -42,6 +42,7 @@
 | 待归类流程       | 通知录入 → `pending` → 用户归类 → `confirmed` → 参与统计；误读取的条目可整条删除 |
 | 分类管理         | 预设与自定义分类一视同仁，均可改名/换图标/删除，变更自动同步账单；图标可输入任意合法 emoji（不限内置面板） |
 | 区间查询         | 周 / 月 / 年 / 任意区间 / 某一天，全部 `Flow` 自动刷新   |
+| 关键字搜索       | 金额 / 日期 / 备注 / 分类，范围可选本周 / 本月 / 本年（默认本月），结果随数据变化自动刷新 |
 | 统计             | 首页展示收支合计与结余、饼图分类占比、折线图趋势（自动补齐空桶）；独立统计页仍为占位 |
 | 通知自动记账     | 读取微信/支付宝支付通知 → 生成「待归类」账单（含前台支付）；解析不出金额的落「无法识别」 |
 | 每日归类提醒     | 到点若有待归类账单则发一条汇总通知，点击直达待归类页     |
@@ -148,6 +149,7 @@ class HomeViewModel(private val repo: LedgerRepository) : ViewModel() {
 ┌───────────────────▼──────────────────────────┐
 │ LedgerRepository（data/repository）           │  业务规则、校验、事务、去重
 │  · BillValidator    入参校验（纯函数）         │
+│  · BillSearch       关键字匹配（纯函数）        │
 │  · StatisticsCalculator  分桶计算（纯函数）    │
 └───────────────────┬──────────────────────────┘
                     │ DAO 接口，返回 Flow / suspend
@@ -176,7 +178,7 @@ AlarmManager ──▶ notification/DailyReminderReceiver ──▶ DailyReminde
 Architecture 文档要求数据层作为「唯一可信数据源（SSOT）」暴露给 UI。记账数据只属于本机用户，没有多端同步需求（设计书未要求联网），因此：
 
 - **没有** REST API、没有服务器、没有鉴权——数据不出设备，天然满足隐私要求；
-- Repository 的公开函数就是"接口契约"，设计书第 3 章定义的签名保持不变。结构性扩展集中在两处：分类图标 `emoji`（`Category.emoji`、`addCategory` / `updateCategoryEmoji`，随数据库 v3 引入；合法性判定集中在 `EmojiIcon`，与 UI 共用）；通知自动记账（`Bill.appSource`、`notification_events` 表、`ingestNotification` 等新函数，见[第 13 章](#13-自动记账通知录入--待归类--每日提醒)）；
+- Repository 的公开函数就是"接口契约"，设计书第 3 章定义的签名保持不变。结构性扩展集中在三处：分类图标 `emoji`（`Category.emoji`、`addCategory` / `updateCategoryEmoji`，随数据库 v3 引入；合法性判定集中在 `EmojiIcon`，与 UI 共用）；通知自动记账（`Bill.appSource`、`notification_events` 表、`ingestNotification` 等新函数，见[第 13 章](#13-自动记账通知录入--待归类--每日提醒)）；关键字搜索（`searchBills(range, keyword)` + 纯函数 `BillSearch`，见 [5.3](#53-查询返回-flow数据变化自动重发) / [10.10](#1010-调整搜索匹配规则)）；
 - 将来若要做云同步，只需在 Repository 下方增加 `RemoteDataSource`，UI 层代码不用改。
 
 ### 3.3 单向数据流（UDF）配合方式
@@ -224,9 +226,10 @@ app/src/main/java/com/uconomy/
     ├── settings/
     │   └── AutoRecordSettings.kt    # 自动记账设置（SharedPreferences + StateFlow）
     └── repository/
-        ├── LedgerRepository.kt      # ★ 对外唯一入口（含 ingestNotification）
+        ├── LedgerRepository.kt      # ★ 对外唯一入口（含 ingestNotification / searchBills）
         ├── NotificationParser.kt    # 通知文本 → 金额/方向（纯函数）
         ├── BillValidator.kt         # 账单校验（纯函数）
+        ├── BillSearch.kt            # 关键字匹配：金额/日期/备注/分类（纯函数）
         ├── EmojiIcon.kt             # 分类图标判定：ICU 分簇 + Emoji 属性（用 android.icu）
         └── StatisticsCalculator.kt  # 趋势分桶（纯函数）
 ├── notification/                    # 通知监听与每日提醒（Android 组件层）
@@ -240,10 +243,10 @@ app/src/main/java/com/uconomy/
 │   └── BootReceiver.kt             # 开机/更新/改时间/改时区后重排
 └── ui/                              # Compose 前端（每页 = Screen + ViewModel + Route）
     ├── theme/                       # Material 3 配色与主题
-    ├── common/                      # 格式化、MoneyInput、TextInput、BillRow、DaySectionHeader、分类选择器、饼图/折线图、日期时间选择、一次性提示（TransientMessage）
+    ├── common/                      # 格式化、MoneyInput、TextInput、BillRow、DaySectionHeader、分类选择器、账单搜索栏（BillSearchBar/BillSearchEntry）、饼图/折线图、日期时间选择、一次性提示（TransientMessage）
     ├── navigation/UconomyApp.kt     # 抽屉 + NavHost，集中管理全部路由
-    ├── home/                        # 首页：今日/本月汇总、本月分类饼图、7 日趋势、最近账单（筛选/排序）
-    ├── bills/                       # 账单：按月切换，列表 / 日历双视图
+    ├── home/                        # 首页：今日/本月汇总、本月分类饼图、7 日趋势、搜索入口、最近账单（筛选/排序）
+    ├── bills/                       # 账单：按月切换，列表 / 日历双视图，关键字搜索（本周/本月/本年）
     ├── pending/                     # 待归类：列出待归类账单，跳「去分类」，支持删除与撤销
     ├── classify/                    # 归类页：选分类 + 可改金额 → confirmBill
     ├── unrecognized/                # 无法识别：补录 / 忽略（无金额的通知事件）
@@ -259,16 +262,19 @@ app/src/test/java/com/uconomy/
 ├── data/repository/
 │   ├── RepositoryTestBase.kt            # Robolectric + 内存 Room
 │   ├── BillValidatorTest.kt
+│   ├── BillSearchTest.kt                # 关键字匹配规则（纯 JVM）
 │   ├── StatisticsCalculatorTest.kt
 │   ├── LedgerRepositoryBillTest.kt
 │   ├── LedgerRepositoryCategoryTest.kt
 │   ├── LedgerRepositoryIngestTest.kt    # ingestNotification 全分支
+│   ├── LedgerRepositorySearchTest.kt    # searchBills 契约（区间/状态/排序/刷新）
 │   ├── EmojiIconTest.kt                 # 图标判定（分簇 + Emoji 属性 + 区块兜底）
 │   └── NotificationParserTest.kt        # 解析规则
 ├── data/settings/AutoRecordSettingsTest.kt
 ├── notification/
 │   ├── ReminderPlanTest.kt
 │   └── NotificationScanLogTest.kt
+├── ui/bills/BillsViewModelTest.kt       # 账单页搜索（结果/汇总/范围/忽略日历选日）
 ├── ui/common/
 │   ├── MoneyInputTest.kt                # 金额输入过滤
 │   ├── TextInputTest.kt                 # 按 Unicode 码点截断/计长
@@ -285,7 +291,8 @@ app/schemas/                          # Room 导出的 schema 契约快照（当
 
 ## 5. API 契约总览
 
-所有函数都在 `com.uconomy.data.repository.LedgerRepository` 中，签名与设计书第 3 章完全一致。
+所有函数都在 `com.uconomy.data.repository.LedgerRepository` 中。设计书第 3 章列出的函数签名与原文一致；
+非设计书扩展（`searchBills`、通知自动记账相关函数）在各自小节单独标注。
 时间一律为**毫秒时间戳**，金额一律为**元（Double）**，后端不做任何格式化或符号处理。
 
 ### 5.1 时间区间（`com.uconomy.data.model`）
@@ -316,9 +323,19 @@ fun billsBetween(range: Range): Flow<List<Bill>>   // 区间内 confirmed，time
 fun billsOfDay(dayMillis: Long): Flow<List<Bill>>  // 当天 confirmed，time 倒序
 fun pendingBills(): Flow<List<Bill>>               // 待归类，time 倒序
 suspend fun billById(id: Long): Bill?              // 不存在返回 null
+
+/** 区间内按关键字搜索 confirmed；空关键字等价于 billsBetween。 */
+fun searchBills(range: Range, keyword: String): Flow<List<Bill>>
 ```
 
 排序约定：`time` 倒序，时间相同时按 `id` 倒序（结果稳定）。按金额排序、筛选收支属于 UI 展示逻辑，后端不提供。
+
+`searchBills` 的匹配规则集中在纯函数 `BillSearch`（可单测，UI 与后端共用同一口径）：
+
+- 关键字去首尾空白、去 `¥` 与千分位逗号后做**包含匹配**，忽略大小写；
+- 命中**金额 / 日期 / 备注 / 分类名**任意一项即可：金额展开为 `1234.50`、`1234.5`、`1,234.50`，日期展开为 `2026/11/13`、`2026-11-13`、`2026年11月13日`、`2026/11`、`11/13`、`11月13日` 等常见写法；
+- 金额与日期**在 Kotlin 侧展开**而不是下推 SQL：`CAST(amount AS TEXT)` 只有 `12.5` 一种形式，SQLite 的 `date()` 又受时区/版本影响，且无法单测；
+- 搜索只返回 `confirmed` 条目（待归类不参与），结果按 `time` 倒序。
 
 ### 5.4 归类
 
@@ -561,16 +578,19 @@ sealed class UconomyException(message: String) : Exception(message) {
 | `lastRemindDate` 不放进 `AutoRecordConfig`           | 它是运行状态而不是用户配置，放进去每次提醒都会触发一次无意义的界面刷新                                |
 | 键盘高度只由 `Scaffold(contentWindowInsets = WindowInsets.safeDrawing)` 计入一次，Manifest 固定 `adjustResize` | `safeDrawing` 已包含 IME 且与系统栏取并集，内容里再 `imePadding()` 会把键盘高度算两遍；不声明 `adjustResize` 时系统可能选 `adjustPan` 把整页上推，造成「过度上滑 + 键盘上方大片空白」 |
 | 分类图标用 grapheme 分簇 + Unicode `Emoji` 属性判定（`EmojiIcon`），不用码点区间 | 一个用户感知的 emoji 可能是 1–8 个码点、且分散在多个区块（`☕` U+2615 与 `🍜` U+1F35C 相隔三万多）：区间判断会拒掉 `☕` `✈` `⭐`，按码点计长会拒掉 `👨‍👩‍👧`。属性表随系统版本冻结，因此对 `U+1F000–U+1FAFF` 整体放行，保证旧系统也能保存新 emoji |
+| 搜索的金额/日期在 Kotlin 侧展开成多种文本再包含匹配 | `CAST(amount AS TEXT)` 只有 `12.5` 一种形式，SQLite `date()` 又受时区与版本影响；纯函数还能覆盖 `1,234`、`11月13日` 这类输入并单独测试 |
+| 搜索与列表共用 `billsBetween` 的同一个 Flow | 新增/编辑/删除后搜索结果自动刷新，不会出现“搜索停在旧值”；也避免 SQL 与匹配器两套口径 |
+| 搜索态隐藏月份与日历、汇总改为结果合计 | 结果本身跨月，保留当月汇总会误导；平铺列表副标题带日期，避免看不出是哪一天 |
 
 ---
 
 ## 9. 测试
 
-当前 **187 个用例全部通过**（`LedgerRepositoryBillTest` 25 / `LedgerRepositoryCategoryTest` 22 / `NotificationParserTest` 18 /
+当前 **202 个用例全部通过**（`LedgerRepositoryBillTest` 25 / `LedgerRepositoryCategoryTest` 22 / `NotificationParserTest` 18 /
 `LedgerRepositoryIngestTest` 17 / `TimeRangesTest` 15 / `BillValidatorTest` 15 / `ReminderPlanTest` 14 /
-`AutoRecordSettingsTest` 9 / `EmojiIconTest` 8 / `EditBillViewModelTest` 7 / `MigrationTest` 6 / `StatisticsCalculatorTest` 6 /
-`NotificationScanLogTest` 6 / `MoneyInputTest` 5 / `TextInputTest` 5 / `FormatTest` 4 / `PendingViewModelTest` 3 /
-`HomeViewModelTest` 2），
+`AutoRecordSettingsTest` 9 / `EmojiIconTest` 8 / `BillSearchTest` 7 / `EditBillViewModelTest` 7 / `MigrationTest` 6 /
+`StatisticsCalculatorTest` 6 / `NotificationScanLogTest` 6 / `LedgerRepositorySearchTest` 5 / `MoneyInputTest` 5 /
+`TextInputTest` 5 / `FormatTest` 4 / `BillsViewModelTest` 3 / `PendingViewModelTest` 3 / `HomeViewModelTest` 2），
 全部在 JVM 上运行，无需模拟器。
 
 ```bash
@@ -597,6 +617,9 @@ sealed class UconomyException(message: String) : Exception(message) {
 | `TextInputTest`                | 按 Unicode 码点截断/计长：emoji 与变体选择符只占 1 个字，中文与英文混排不越界 |
 | `FormatTest`                   | 金额千分位与两位小数、负数符号位置、收支正负号、图表金额「万」缩写 |
 | `HomeViewModelTest`            | 删除账单后列表与今日/本月统计同步刷新、点击条目直接发出带账单 id 的编辑跳转 |
+| `BillSearchTest`               | 关键字匹配：分类/备注/金额（整数、小数、千分位、`¥`）/日期（多种常见写法）、忽略大小写、空关键字全部命中、无关关键字不命中 |
+| `LedgerRepositorySearchTest`   | `searchBills` 的区间左闭右开、只返回 `confirmed`（pending 与区间外不出现）、时间倒序、空关键字等价 `billsBetween`、写入后结果自动刷新 |
+| `BillsViewModelTest`           | 输入关键字后列表变搜索结果且汇总同步、清空恢复按月列表、切换搜索范围改变区间、搜索态忽略日历选日 |
 | `PendingViewModelTest`         | 删除只移除目标待归类条目并给出「已删除」提示、重复删除只写错误提示且列表不复现、提示按系统时间计算剩余可见时长（切走再回来不重播） |
 
 测试策略：
@@ -711,6 +734,20 @@ Repository 的 `Flow` 会自动推送变化，**不需要**任何手动刷新回
 注意：判定依赖 `android.icu`，普通 JVM 单测里没有该实现，因此该测试必须用 `@RunWith(RobolectricTestRunner::class)`。
 放宽判定时记得同步 `LedgerRepositoryCategoryTest` 里「非 emoji 被拒」的用例，否则两处口径会打架。
 
+### 10.10 调整搜索匹配规则
+
+用户能搜到什么是 `BillSearch` 的职责，账单页 UI 与 Repository 共用这一份规则：
+
+| 想改的东西 | 改哪里 |
+| --- | --- |
+| 哪些字段参与搜索 | `BillSearch.haystacks`（分类、备注、金额、日期） |
+| 金额的可搜写法 | `BillSearch.amountTexts`（`1234.50` / `1234.5` / `1,234.50`） |
+| 日期的可搜写法 | `BillSearch.dateTexts`（完整日期、年月、月日） |
+| 输入预处理（`¥`、千分位逗号、首尾空白） | `BillSearch.normalize` |
+
+改完在 `BillSearchTest` 补一条真实关键字用例；若动到区间/状态语义，再补 `LedgerRepositorySearchTest`，
+最后跑 `:app:testDebugUnitTest --tests "*BillSearchTest" --tests "*LedgerRepositorySearchTest"`。
+
 ---
 
 ## 11. 常见问题
@@ -765,8 +802,8 @@ A：判定看的是系统的 Unicode 属性表（`android.icu`），而这张表
 
 | 页面     | 路由                   | 关键交互                                                                                                                         |
 | -------- | ---------------------- | -------------------------------------------------------------------------------------------------------------------------------- |
-| 首页     | `home`                 | 顶栏右上角 ＋ 进入新增记账（无悬浮按钮）、今日/本月收、支、结余卡片（上半今日、下半本月）、本月分类饼图（标题行右侧显示本月结余）、近 7 天支出趋势、全部/收入/支出筛选、按时间/金额排序、本月最近 20 条账单；点击账单直接进入编辑页 |
-| 账单     | `bills`                | 顶栏右上角 ＋ 进入新增记账；月份切换与月度汇总、列表/日历双视图、日历支出圆点、点选日期筛选、列表按天分组并显示当日收支小计；点击账单直接进入编辑页 |
+| 首页     | `home`                 | 顶栏右上角 ＋ 进入新增记账（无悬浮按钮）、今日/本月收、支、结余卡片（上半今日、下半本月）、本月分类饼图（标题行右侧显示本月结余）、近 7 天支出趋势、搜索入口（点击跳账单页并自动聚焦搜索框）、全部/收入/支出筛选、按时间/金额排序、本月最近 20 条账单；点击账单直接进入编辑页 |
+| 账单     | `bills?focusSearch=`   | 顶栏右上角 ＋ 进入新增记账；月份切换与月度汇总、搜索栏（金额/日期/备注/分类，右侧可选本周/本月/本年，默认本月）、列表/日历双视图、日历支出圆点、点选日期筛选、列表按天分组并显示当日收支小计；搜索时列表平铺、汇总改为结果合计并隐藏月份与日历；点击账单直接进入编辑页 |
 | 待归类   | `pending`              | 列出 `pending` 账单（🕓「未归类」、备注/时间、金额、通知来源应用），点「去分类」进归类页；每行右侧「删除」（红色）二次确认后 `delete(id)`，用于丢弃误读取的条目，成功后弹「已删除」提示（3 秒自动消失）；归类成功后弹带「撤销」的 Snackbar（`revertToPending`）；右上角「无法识别」进事件页 |
 | 归类     | `classify?billId=`     | 按方向给出候选分类、可改金额，确定后 `confirmBill(id, category, amount)`；取消返回，不改数据 |
 | 无法识别 | `unrecognized`         | 列出 `needs_manual` 事件；「补录」带原文/时间跳新增记账页，保存后 `linkEventToBill`；「忽略」需二次确认（`ignoreEvent`） |
@@ -781,6 +818,8 @@ A：判定看的是系统的 Unicode 属性表（`android.icu`），而这张表
 - UI 不直接访问 Room；图标全部来自 `Category.emoji`：分类为空（待归类）显示 🕓 与「未归类」，分类存在但找不到图标时显示 ❓；
 - 图标输入：`分类管理 → 新增分类 / 图标` 弹窗顶部是自定义输入框（系统键盘 emoji 面板、粘贴都可用），下方 30 项「常用图标」只是快捷方式；输入非法时框下红字说明原因（多枚 / 不是 emoji）并禁用保存，判定与 Repository 共用 `EmojiIcon`，不会出现两套规则；
 - 图标渲染：只做 `Text(emoji)`，不打包 emoji 字体。Compose 1.4+ 已内建 emoji2（GMS 设备会自动补新字形），无 GMS 的老系统缺字形时显示豆腐块——数据不受影响，换一个图标即可；
+- 账单页搜索：关键字为空时保持按月浏览（搜索框只聚焦、不改变列表）；有关键字时列表平铺（不按天分组，副标题带日期）、汇总改为结果合计、隐藏月份切换与日历；点击空白或键盘「搜索」键收起键盘；从首页搜索入口进入时左上角换成「返回首页」，避免键盘弹出后系统返回键只收键盘、用户以为回不去；
+- 首页的搜索入口只是跳板：点击直接进入账单页并聚焦搜索框，输入与范围选择都在账单页完成，首页自身的状态不受影响；
 - 首页左上角汇总卡片上半为「今日」、下半为「本月」（自然月 1 日至月末），两半各含支出 / 收入 / 结余三行，每行都是文字在上、数字在下；
 - 首页分类饼图取可用区域最短边作直径并居中绘制圆环，卡片宽高比变化时仍保持正圆；
 - 首页账单列表不按天分组（只取本月最近 20 条），按天分组与日小计只出现在账单页；
@@ -1081,5 +1120,6 @@ val dedupeKey = "${incoming.notificationKey}|$postedTime"
 | 3.7 summary / categoryAmount / trend / Granularity             | `LedgerRepository` + `StatisticsCalculator` |
 | 3.8 职责边界                                                   | 后端不格式化、不弹窗、不保存展示状态        |
 | 通知自动记账（非设计书条目）                                   | `notification/` + `LedgerRepository.ingestNotification` + 第 13 章 |
+| 关键字搜索（非设计书条目）                                     | `LedgerRepository.searchBills` + `BillSearch`（见 5.3 / 10.10 / 12 章） |
 
 

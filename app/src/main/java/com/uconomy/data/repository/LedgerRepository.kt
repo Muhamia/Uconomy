@@ -59,6 +59,16 @@ class LedgerRepository internal constructor(
     /** 当天已确认条目，按 time 倒序。 */
     fun billsOfDay(dayMillis: Long): Flow<List<Bill>> = billsBetween(dayOf(dayMillis, zone))
 
+    /**
+     * 在 [range] 内按 [keyword] 搜索已确认账单，按 time 倒序（时间相同按 id 倒序）。
+     *
+     * 匹配规则集中在 [BillSearch]：金额、日期、备注、分类任一命中即可，包含匹配且忽略大小写。
+     * [keyword] 为空白时等价于 [billsBetween]，因此同一个 Flow 既能做列表也能做搜索，
+     * 数据变化（新增/编辑/删除）后 Room 会自动重发。
+     */
+    fun searchBills(range: Range, keyword: String): Flow<List<Bill>> =
+        billsBetween(range).map { bills -> bills.filter { BillSearch.matches(it, keyword, zone) } }
+
     /** 待归类/未归类条目，按 time 倒序；`pending` 条目只能从这里拿到。 */
     fun pendingBills(): Flow<List<Bill>> =
         billDao.observeByStatus(Bill.STATUS_PENDING)
