@@ -178,4 +178,82 @@ class NotificationParserTest {
 
         assertEquals("微信支付凭证 已支付 ¥12.34", result.note)
     }
+
+    // ---------------------------------------- 支出方向回归（「收款方」曾被误判成收入）
+
+    @Test
+    fun `支出通知带收款方仍判为支出`() {
+        // 微信支付凭证的真实格式：正文同时含「已支付」与「收款方：XX超市」。
+        // 旧实现用裸「收款」判方向，一笔支出会被记成收入，用户侧表现就是「支出读不到」。
+        val result = assertParsed(text = "已支付¥12.00，收款方：某某超市")
+
+        assertEquals(12.0, result.amount, 0.001)
+        assertFalse(result.isIncome)
+    }
+
+    @Test
+    fun `已支简写加收款方仍判为支出`() {
+        val result = assertParsed(text = "已支￥0.01，收款方：某某便利店")
+
+        assertEquals(0.01, result.amount, 0.001)
+        assertFalse(result.isIncome)
+    }
+
+    @Test
+    fun `支付宝付款带收款方仍判为支出`() {
+        val result = assertParsed(
+            packageName = NotificationParser.PACKAGE_ALIPAY,
+            title = "支付宝",
+            text = "付款成功，收款方：某某便利店，金额 12.34 元",
+        )
+
+        assertEquals(12.34, result.amount, 0.001)
+        assertFalse(result.isIncome)
+    }
+
+    @Test
+    fun `转账给他人判为支出`() {
+        // 「转账」本身没有方向，方向由介词决定；旧实现两侧词表都不命中，只能落到无法识别。
+        val result = assertParsed(text = "转账给张三 12.00 元")
+
+        assertEquals(12.0, result.amount, 0.001)
+        assertFalse(result.isIncome)
+    }
+
+    @Test
+    fun `收到他人转账判为收入`() {
+        val result = assertParsed(text = "收到张三转账 12.00 元")
+
+        assertEquals(12.0, result.amount, 0.001)
+        assertTrue(result.isIncome)
+    }
+
+    @Test
+    fun `收款成功带付款方仍判为收入`() {
+        val result = assertParsed(text = "收款成功 0.01 元，付款方：李四")
+
+        assertEquals(0.01, result.amount, 0.001)
+        assertTrue(result.isIncome)
+    }
+
+    @Test
+    fun `自动扣款与生活缴费判为支出`() {
+        assertFalse(assertParsed(text = "京东白条自动扣款 99.00 元").isIncome)
+        assertFalse(assertParsed(text = "本月电费缴费 88.00 元").isIncome)
+    }
+
+    @Test
+    fun `只有对手标签没有方向仍进入无法识别`() {
+        // 摘掉「收款方」后确实没有任何方向信号，应让用户补录而不是猜。
+        val result = parse(text = "微信支付凭证 ¥12.34，收款方：某某超市")
+
+        assertTrue(result is NotificationParseResult.NeedsManual)
+    }
+
+    @Test
+    fun `零钱提现仍不记账`() {
+        val result = parse(text = "零钱提现到银行卡 ¥100.00")
+
+        assertTrue(result is NotificationParseResult.Ignored)
+    }
 }

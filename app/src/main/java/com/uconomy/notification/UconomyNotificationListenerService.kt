@@ -37,7 +37,12 @@ class UconomyNotificationListenerService : NotificationListenerService() {
         val incoming = sbn?.toIncoming() ?: return
         val container = (application as? UconomyApplication)?.container ?: return
 
-        if (!container.autoRecordSettings.current.watches(incoming.packageName)) return
+        // 未开启监听时也留一条自检：否则用户看到的是「设置里明明开了总开关，
+        // 但支出一条都没记」，而自检里连这条通知的存在都看不到。
+        if (!container.autoRecordSettings.current.watches(incoming.packageName)) {
+            NotificationScanLog.record(this, incoming, null, note = "该应用未开启监听")
+            return
+        }
 
         scope.launch {
             val result = runCatching { container.ledgerRepository.ingestNotification(incoming) }
@@ -77,7 +82,7 @@ private fun StatusBarNotification.toIncoming(): IncomingNotification? {
     if (NotificationParser.appSourceOf(packageName) == null) return null
 
     val extras = notification?.extras ?: return null
-    val title = extras.getCharSequence(Notification.EXTRA_TITLE)?.toString()?.trim().orEmpty()
+    val title = buildTitle(extras)
     val text = buildText(extras)
     if (title.isEmpty() && text.isEmpty()) return null
 
@@ -90,12 +95,38 @@ private fun StatusBarNotification.toIncoming(): IncomingNotification? {
     )
 }
 
-/** 正文可能有 `EXTRA_TEXT`、`EXTRA_BIG_TEXT`、多行 `EXTRA_TEXT_LINES` 三种来源，去重后拼成一行。 */
+/**
+ * 标题可能放在 `EXTRA_TITLE` 或 `EXTRA_TITLE_BIG`（展开态）。
+ *
+ * 微信部分版本的折叠态通知只有 `EXTRA_TITLE_BIG` 带完整标题，
+ * 只读 `EXTRA_TITLE` 会拿到空串或应用名，金额/方向随之丢失。
+ * 两者相同时去重，避免解析器看到「微信支付 微信支付」这类重复文本。
+ */
+private fun buildTitle(extras: Bundle): String = buildList {
+    extras.getCharSequence(Notification.EXTRA_TITLE)?.let { add(it.toString()) }
+    extras.getCharSequence(Notification.EXTRA_TITLE_BIG)?.let { add(it.toString()) }
+}.map { it.trim() }
+    .filter { it.isNotEmpty() }
+    .distinct()
+    .joinToString(" ")
+
+/**
+ * 正文可能有 `EXTRA_TEXT`、`EXTRA_BIG_TEXT`、多行 `EXTRA_TEXT_LINES` 三种来源；
+ * 另外微信/支付宝还会把补充说明放在 `EXTRA_SUMMARY_TEXT`、`EXTRA_SUB_TEXT`、
+ * `EXTRA_INFO_TEXT`、`EXTRA_CONVERSATION_TITLE` 里（如「收款方：XX超市」只出现在其中之一）。
+ *
+ * 这些键都读一遍再去重拼接：金额与方向可能落在任意一个字段上，
+ * 少读一个就多一类「通知到了但解析不出来」的漏记。
+ */
 private fun buildText(extras: Bundle): String {
     val parts = buildList {
         extras.getCharSequence(Notification.EXTRA_TEXT)?.let { add(it.toString()) }
         extras.getCharSequence(Notification.EXTRA_BIG_TEXT)?.let { add(it.toString()) }
         extras.getCharSequenceArray(Notification.EXTRA_TEXT_LINES)?.forEach { add(it.toString()) }
+        extras.getCharSequence(Notification.EXTRA_SUMMARY_TEXT)?.let { add(it.toString()) }
+        extras.getCharSequence(Notification.EXTRA_SUB_TEXT)?.let { add(it.toString()) }
+        extras.getCharSequence(Notification.EXTRA_INFO_TEXT)?.let { add(it.toString()) }
+        extras.getCharSequence(Notification.EXTRA_CONVERSATION_TITLE)?.let { add(it.toString()) }
     }
     return parts
         .map { it.trim() }

@@ -14,23 +14,31 @@ import java.util.Locale
  * **那条支付通知到底有没有到达**。以前没有任何可观测手段，只能靠猜；
  * 现在设置页「通知自检」直接显示最近几条，配合「今日捕获 N 条」即可判断。
  *
- * 只记录微信/支付宝的通知（由调用方保证），正文截断保存，最多 10 条。
+ * 只记录微信/支付宝的通知（由调用方保证），正文截断保存，最多 [MAX_ENTRIES] 条。
+ *
+ * 保留 30 条而不是 10 条：排查「支出没记上」时往往要连看好几笔交易，
+ * 10 条很容易被「判定无关」的聊天通知挤满，真正出事的那笔反而看不到。
  */
 object NotificationScanLog {
 
     private const val FILE_NAME = "notification_scan_log"
     private const val KEY_ENTRIES = "entries"
-    private const val MAX_ENTRIES = 10
-    private const val TEXT_LIMIT = 80
+    private const val MAX_ENTRIES = 30
+    private const val TEXT_LIMIT = 120
 
+    /**
+     * @param note 非空时用它替代结果文案：用于「总开关关闭 / 该应用未勾选」这类
+     *   连解析都没发生、`result` 为 null 的情况，否则界面上只会显示含糊的「处理失败」。
+     */
     fun record(
         context: Context,
         incoming: IncomingNotification,
         result: IngestResult?,
+        note: String? = null,
     ) {
         val title = incoming.title.take(TEXT_LIMIT)
         val text = incoming.text.take(TEXT_LIMIT)
-        val outcome = when (result) {
+        val outcome = note ?: when (result) {
             null -> "处理失败"
             is IngestResult.NotRelevant -> "判定无关"
             is IngestResult.Stale -> "超过10分钟"

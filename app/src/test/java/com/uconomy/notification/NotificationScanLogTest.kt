@@ -16,7 +16,7 @@ import org.robolectric.annotation.Config
  * 通知自检记录。
  *
  * 这份记录是用户判断「支付通知有没有到达」的唯一手段（没有电脑时），
- * 所以要钉住：结果映射正确、最多保留 10 条、最新在后。
+ * 所以要钉住：结果映射正确、最多保留 30 条、最新在后。
  */
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34])
@@ -79,10 +79,10 @@ class NotificationScanLogTest {
     }
 
     @Test
-    fun `只保留最近 10 条`() {
+    fun `只保留最近 30 条`() {
         NotificationScanLog.clear(context)
 
-        repeat(13) { index ->
+        repeat(35) { index ->
             NotificationScanLog.record(
                 context,
                 incoming(text = "第 $index 笔"),
@@ -91,8 +91,8 @@ class NotificationScanLogTest {
         }
 
         val entries = NotificationScanLog.recent(context)
-        assertEquals(10, entries.size)
-        assertTrue(entries.last().contains("第 12 笔"))
+        assertEquals(30, entries.size)
+        assertTrue(entries.last().contains("第 34 笔"))
     }
 
     @Test
