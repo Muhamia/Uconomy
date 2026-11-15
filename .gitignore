@@ -15,6 +15,9 @@ captures/
 # Kotlin
 .kotlin/
 
+# 本地发版产物（assembleRelease + apksigner 的中间件与成品）
+/dist/
+
 # CodeArts
 .codeartsdoer/
 .merkle-snapshot.json
