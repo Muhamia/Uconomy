@@ -44,6 +44,7 @@ import com.uconomy.data.ai.SecretStore
 import com.uconomy.data.repository.LedgerRepository
 import com.uconomy.data.settings.AutoRecordSettings
 import com.uconomy.notification.ReminderScheduler
+import com.uconomy.ui.about.AboutRoute
 import com.uconomy.ui.addbill.AddBillRoute
 import com.uconomy.ui.bills.BillsRoute
 import com.uconomy.ui.categories.CategoriesRoute
@@ -94,6 +95,9 @@ object Routes {
     /** AI 长期记忆的查看 / 编辑页。 */
     const val AI_MEMORY = "ai_memory"
 
+    /** 应用介绍：随包发布的说明文本，离线可读。 */
+    const val ABOUT = "about"
+
     const val ARG_IS_INCOME = "isIncome"
     const val ARG_NOTE = "note"
     const val ARG_TIME = "time"
@@ -143,6 +147,7 @@ private fun drawerDestinations(aiEnabled: Boolean): List<DrawerDestination> = bu
     add(DrawerDestination(Routes.PENDING, "待归类"))
     if (aiEnabled) add(DrawerDestination(Routes.CHAT, "AI 对话") { Routes.chat() })
     add(DrawerDestination(Routes.SETTINGS, "设置"))
+    add(DrawerDestination(Routes.ABOUT, "应用介绍"))
 }
 
 /**
@@ -439,6 +444,9 @@ fun UconomyApp(
                         navController.navigate(Routes.categories(isIncome = false))
                     },
                 )
+            }
+            composable(Routes.ABOUT) {
+                AboutRoute(onMenuClick = openDrawer)
             }
             composable(Routes.SETTINGS_AUTO_RECORD) {
                 AutoRecordSettingsRoute(
