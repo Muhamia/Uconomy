@@ -30,4 +30,11 @@ class FormatTest {
         assertEquals("120", formatChartValue(120.4))
         assertEquals("1.2万", formatChartValue(12_000.0))
     }
+
+    @Test
+    fun `折线图单点标签保留必要小数并缩写万`() {
+        assertEquals("12.5", formatPointValue(12.5))
+        assertEquals("120", formatPointValue(120.0))
+        assertEquals("1.2万", formatPointValue(12_000.0))
+    }
 }

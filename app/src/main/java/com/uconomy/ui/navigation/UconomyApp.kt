@@ -55,7 +55,6 @@ import com.uconomy.ui.editbill.EditBillRoute
 import com.uconomy.ui.home.HomeRoute
 import com.uconomy.ui.pending.PendingRoute
 import com.uconomy.ui.settings.SettingsRoute
-import com.uconomy.ui.stats.StatsScreen
 import com.uconomy.ui.unrecognized.UnrecognizedRoute
 import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.first
@@ -68,7 +67,6 @@ object Routes {
     const val BILLS = "bills?focusSearch={focusSearch}"
     const val PENDING = "pending"
     const val SETTINGS = "settings"
-    const val STATS = "stats"
 
     /** 新增/补录记账。note 用于「无法识别」页补录时预填通知原文。 */
     const val ADD_BILL = "add_bill?note={note}&time={time}&eventId={eventId}"
@@ -432,7 +430,6 @@ fun UconomyApp(
                     onNavigateToCategories = {
                         navController.navigate(Routes.categories(isIncome = false))
                     },
-                    onNavigateToStats = { navController.navigate(Routes.STATS) },
                     onNavigateToAiConfig = { navController.navigate(Routes.AI_CONFIG) },
                     onNavigateToAiMemory = { navController.navigate(Routes.AI_MEMORY) },
                 )
@@ -492,9 +489,6 @@ fun UconomyApp(
                     memory = memoryStore,
                     onBack = safeBack(navController),
                 )
-            }
-            composable(Routes.STATS) {
-                StatsScreen(onBack = safeBack(navController))
             }
             composable(
                 route = Routes.ADD_BILL,

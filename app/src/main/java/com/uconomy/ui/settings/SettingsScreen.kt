@@ -56,7 +56,6 @@ fun SettingsRoute(
     aiSettings: AiSettings,
     onMenuClick: () -> Unit,
     onNavigateToCategories: () -> Unit,
-    onNavigateToStats: () -> Unit,
     onNavigateToAiConfig: () -> Unit,
     onNavigateToAiMemory: () -> Unit,
 ) {
@@ -75,7 +74,6 @@ fun SettingsRoute(
         onEvent = viewModel::onEvent,
         onMenuClick = onMenuClick,
         onNavigateToCategories = onNavigateToCategories,
-        onNavigateToStats = onNavigateToStats,
         onNavigateToAiConfig = onNavigateToAiConfig,
         onNavigateToAiMemory = onNavigateToAiMemory,
     )
@@ -88,7 +86,6 @@ fun SettingsScreen(
     onEvent: (SettingsEvent) -> Unit,
     onMenuClick: () -> Unit,
     onNavigateToCategories: () -> Unit,
-    onNavigateToStats: () -> Unit,
     onNavigateToAiConfig: () -> Unit,
     onNavigateToAiMemory: () -> Unit,
 ) {
@@ -401,22 +398,6 @@ fun SettingsScreen(
                     },
                     modifier = Modifier.clickable(onClick = onNavigateToCategories),
                 )
-                HorizontalDivider()
-            }
-            item(key = "stats") {
-                ListItem(
-                    headlineContent = { Text("统计") },
-                    supportingContent = { Text("分类占比与趋势分析") },
-                    trailingContent = {
-                        Text(
-                            text = "›",
-                            style = MaterialTheme.typography.titleLarge,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    },
-                    modifier = Modifier.clickable(onClick = onNavigateToStats),
-                )
-                HorizontalDivider()
             }
         }
     }

@@ -120,3 +120,15 @@ fun formatChartValue(value: Double): String =
     } else {
         String.format(Locale.CHINA, "%.0f", value)
     }
+
+/**
+ * 折线图单个数据点的金额标签：万元级用「万」缩写，其余保留必要的小数。
+ *
+ * 与 [formatChartValue] 的区别是不会把 `12.5` 四舍五入成 `13`，避免点位金额看起来失真。
+ */
+fun formatPointValue(value: Double): String =
+    if (value >= 10_000) {
+        String.format(Locale.CHINA, "%.1f万", value / 10_000)
+    } else {
+        formatMoneyForInput(value)
+    }

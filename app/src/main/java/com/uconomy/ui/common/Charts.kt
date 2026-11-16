@@ -2,6 +2,7 @@ package com.uconomy.ui.common
 
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -23,6 +24,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
@@ -35,22 +37,39 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.drawText
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.uconomy.data.model.Point
 
 private data class PieSlice(val label: String, val value: Double, val color: Color)
 
+/** 图表卡片底部的放大提示，灰字小号，避免抢走图表本身的注意力。 */
+@Composable
+private fun ExpandHint() {
+    Text(
+        text = "点击放大查看",
+        style = MaterialTheme.typography.labelSmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
+        modifier = Modifier.padding(top = 2.dp),
+    )
+}
+
 /**
  * 分类饼图（圆环）：取金额前 5 的分类，其余合并为「其他」，最多 6 项图例。
  *
  * 数据来自 `LedgerRepository.categoryAmount`，已按金额降序；空数据时画灰色圆环。
+ * 传入 [onClick] 后整张卡片可点击（用于放大弹窗），并在底部显示「点击放大查看」。
+ * 弹窗内复用本组件时传 [reserveCloseSpace] = true，给右上角悬浮关闭按钮留出空间。
  */
 @Composable
 fun CategoryPieChart(
     data: Map<String, Double>,
     modifier: Modifier = Modifier,
     trailingText: String? = null,
+    onClick: (() -> Unit)? = null,
+    reserveCloseSpace: Boolean = false,
+    containerColor: Color? = null,
 ) {
     val scheme = MaterialTheme.colorScheme
     val palette = listOf(
@@ -69,11 +88,17 @@ fun CategoryPieChart(
         if (rest > 0.0) add(PieSlice("其他", rest, palette[5 % palette.size]))
     }
     val total = data.values.sum()
+    val cardModifier = if (onClick != null) {
+        // 先裁剪成卡片圆角再接收点击，涟漪不会溢出到圆角外。
+        modifier.clip(CardDefaults.shape).clickable(onClick = onClick)
+    } else {
+        modifier
+    }
 
     Card(
-        modifier = modifier,
+        modifier = cardModifier,
         colors = CardDefaults.cardColors(
-            containerColor = scheme.surfaceVariant.copy(alpha = 0.4f),
+            containerColor = containerColor ?: scheme.surfaceVariant.copy(alpha = 0.4f),
         ),
     ) {
         Column(
@@ -81,7 +106,10 @@ fun CategoryPieChart(
                 .fillMaxSize()
                 .padding(12.dp),
         ) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
+            Row(
+                modifier = Modifier.padding(end = if (reserveCloseSpace) 32.dp else 0.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
                 Text(
                     text = "本月支出分类",
                     style = MaterialTheme.typography.labelLarge,
@@ -190,6 +218,13 @@ fun CategoryPieChart(
                     }
                 }
             }
+            if (onClick != null) {
+                Box(modifier = Modifier.fillMaxWidth()) {
+                    Box(modifier = Modifier.align(Alignment.CenterEnd)) {
+                        ExpandHint()
+                    }
+                }
+            }
         }
     }
 }
@@ -224,6 +259,9 @@ private fun PieLegendRow(slice: PieSlice, fraction: Double) {
  * 近 7 天趋势折线图，只画当前方向（收入/支出）的绝对值。
  *
  * 后端 `trend` 已补齐空桶并按时间升序，所以点之间等距即可。
+ * 每个非零数据点都会标注金额：先尝试放在点上方，与已放标签重叠时放点下方，
+ * 上下都放不下就省略该标签，保证窄卡片里不会叠字。
+ * 传入 [onClick] 后整张卡片可点击（用于放大弹窗），并在底部显示「点击放大查看」。
  */
 @OptIn(ExperimentalTextApi::class)
 @Composable
@@ -231,6 +269,10 @@ fun TrendLineChart(
     points: List<Point>,
     isIncome: Boolean,
     modifier: Modifier = Modifier,
+    onClick: (() -> Unit)? = null,
+    reserveCloseSpace: Boolean = false,
+    pointLabelFontSize: TextUnit = 8.sp,
+    containerColor: Color? = null,
 ) {
     val scheme = MaterialTheme.colorScheme
     val lineColor = if (isIncome) scheme.primary else scheme.error
@@ -239,11 +281,16 @@ fun TrendLineChart(
     val labelColor = scheme.onSurfaceVariant
     val textMeasurer = rememberTextMeasurer()
     val direction = if (isIncome) "收入" else "支出"
+    val cardModifier = if (onClick != null) {
+        modifier.clip(CardDefaults.shape).clickable(onClick = onClick)
+    } else {
+        modifier
+    }
 
     Card(
-        modifier = modifier,
+        modifier = cardModifier,
         colors = CardDefaults.cardColors(
-            containerColor = scheme.surfaceVariant.copy(alpha = 0.4f),
+            containerColor = containerColor ?: scheme.surfaceVariant.copy(alpha = 0.4f),
         ),
     ) {
         Column(
@@ -251,7 +298,10 @@ fun TrendLineChart(
                 .fillMaxSize()
                 .padding(12.dp),
         ) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
+            Row(
+                modifier = Modifier.padding(end = if (reserveCloseSpace) 32.dp else 0.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
                 Text(
                     text = "近 7 天${direction}趋势",
                     style = MaterialTheme.typography.labelLarge,
@@ -305,15 +355,42 @@ fun TrendLineChart(
                     drawCircle(color = lineColor, radius = 2.5.dp.toPx(), center = Offset(index * step, y))
                 }
 
-                val maxIndex = values.indexOf(maxValue)
-                val label = textMeasurer.measure(
-                    text = AnnotatedString(formatChartValue(maxValue)),
-                    style = TextStyle(fontSize = 9.sp, color = labelColor),
-                )
-                val labelX = (maxIndex * step - label.size.width / 2f)
-                    .coerceIn(0f, (size.width - label.size.width).coerceAtLeast(0f))
-                val labelY = (ys[maxIndex] - label.size.height - 2f).coerceAtLeast(0f)
-                drawText(textLayoutResult = label, topLeft = Offset(labelX, labelY))
+                // 点位金额标签：每个非零点都尝试标注，用已占矩形做碰撞检测，避免窄图叠字。
+                val occupied = mutableListOf<Rect>()
+                values.forEachIndexed { index, value ->
+                    if (value <= 0.0) return@forEachIndexed
+                    val layout = textMeasurer.measure(
+                        text = AnnotatedString(formatPointValue(value)),
+                        style = TextStyle(fontSize = pointLabelFontSize, color = labelColor),
+                    )
+                    val labelWidth = layout.size.width.toFloat()
+                    val labelHeight = layout.size.height.toFloat()
+                    val x = (index * step - labelWidth / 2f)
+                        .coerceIn(0f, (size.width - labelWidth).coerceAtLeast(0f))
+                    val candidates = listOf(
+                        ys[index] - labelHeight - 2f, // 优先放点上方
+                        ys[index] + 5f, // 上方放不下时放点下方
+                    )
+                    for (top in candidates) {
+                        if (top < 0f || top + labelHeight > size.height) continue
+                        val rect = Rect(x, top, x + labelWidth, top + labelHeight)
+                        if (occupied.none { it.overlaps(rect) }) {
+                            occupied += rect
+                            drawText(
+                                textLayoutResult = layout,
+                                topLeft = Offset(x, top),
+                            )
+                            break
+                        }
+                    }
+                }
+            }
+            if (onClick != null) {
+                Box(modifier = Modifier.fillMaxWidth()) {
+                    Box(modifier = Modifier.align(Alignment.CenterEnd)) {
+                        ExpandHint()
+                    }
+                }
             }
         }
     }
