@@ -45,6 +45,7 @@ sealed interface SettingsEvent {
 
     data class AiEnabledChanged(val enabled: Boolean) : SettingsEvent
     data class AiMissedReminderChanged(val enabled: Boolean) : SettingsEvent
+    data class AiAskDeleteScreenshotChanged(val enabled: Boolean) : SettingsEvent
     data class AiStartPageChanged(val page: AiStartPage) : SettingsEvent
     data object AiPrivacyAccepted : SettingsEvent
     data object AiPrivacyDismissed : SettingsEvent
@@ -129,6 +130,10 @@ class SettingsViewModel(
                 aiSettings.setMissedReminderEnabled(event.enabled)
                 reminderScheduler.reschedule()
             }
+
+            // 只影响对话页的询问，与闹钟、网络都无关。
+            is SettingsEvent.AiAskDeleteScreenshotChanged ->
+                aiSettings.setAskDeleteScreenshot(event.enabled)
 
             is SettingsEvent.AiStartPageChanged -> aiSettings.setStartPage(event.page)
 

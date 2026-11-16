@@ -5,6 +5,8 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
+import com.uconomy.ui.theme.DarkColorScheme
+import com.uconomy.ui.theme.UconomyTheme
 
 private val LightColorScheme = lightColorScheme(
     primary = LightPrimary,

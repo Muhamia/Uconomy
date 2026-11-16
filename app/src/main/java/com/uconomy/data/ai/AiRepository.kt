@@ -17,6 +17,7 @@ import com.uconomy.data.repository.LedgerRepository
 import androidx.room.withTransaction
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.map
@@ -122,11 +123,51 @@ class AiRepository(
      * 结束后由本方法负责落库（assistant / tool 消息与卡片），
      * 调用方只消费事件、不需要再写库。
      */
-    fun send(sessionId: Long, text: String): Flow<ChatEvent> = flow {
+    fun send(sessionId: Long, text: String): Flow<ChatEvent> {
         val input = text.trim()
-        if (input.isEmpty()) return@flow
+        // 空输入不落库、不请求模型。
+        if (input.isEmpty()) return emptyFlow()
+        return runTurn(
+            sessionId = sessionId,
+            userContent = input,
+            userInput = input,
+            imageDataUrl = null,
+            config = settings.current,
+        )
+    }
 
+    /**
+     * 发一张截图给模型识别，之后与文字记账完全同一条路：
+     * 模型逐笔调用 `propose_add_bill`，卡片落到 assistant 消息上等用户确认。
+     *
+     * 两个关键点：
+     * 1. 图片只挂在本轮最后一条 user 消息上，落库的仍是文字——历史回放不会重复上传图片；
+     * 2. 走 [AiConfig.effectiveVisionModel]，文字对话用的模型不受影响。
+     */
+    fun sendImage(sessionId: Long, image: ScreenshotImage): Flow<ChatEvent> {
         val config = settings.current
+        return runTurn(
+            sessionId = sessionId,
+            userContent = SCREENSHOT_USER_CONTENT,
+            userInput = SCREENSHOT_INSTRUCTION,
+            imageDataUrl = image.dataUrl,
+            config = config.copy(model = config.effectiveVisionModel),
+        )
+    }
+
+    /**
+     * 一次完整回合：校验 → 落 user 消息 → 拼上下文 → 跑引擎 → 落 assistant / tool 与卡片。
+     *
+     * [userContent] 是落库给用户看的文本，[userInput] 是真正发给模型的输入；
+     * 截图场景下两者不同（气泡只显示一句「［截图记账］…」，图片与识别指令都不入库）。
+     */
+    private fun runTurn(
+        sessionId: Long,
+        userContent: String,
+        userInput: String,
+        imageDataUrl: String?,
+        config: AiConfig,
+    ): Flow<ChatEvent> = flow {
         if (!config.enabled) {
             emit(ChatEvent.Failed("AI 功能未开启，请先在设置中打开"))
             return@flow
@@ -143,7 +184,7 @@ class AiRepository(
             AiMessageEntity(
                 sessionId = sessionId,
                 role = AiMessage.ROLE_USER,
-                content = input,
+                content = userContent,
                 toolCallsJson = null,
                 toolCallId = null,
                 actionsJson = null,
@@ -155,7 +196,7 @@ class AiRepository(
 
         // 首条消息顺手把「新对话」改成有意义的标题。
         if (session != null && dao.activeCount(sessionId) == 1) {
-            dao.renameSession(sessionId, AiSession.titleFrom(input))
+            dao.renameSession(sessionId, AiSession.titleFrom(userContent))
         }
 
         val request = ContextRequest(
@@ -165,7 +206,8 @@ class AiRepository(
             snapshot = walletSnapshot(),
             expenseCategories = categoryNames(isIncome = false),
             incomeCategories = categoryNames(isIncome = true),
-            userInput = input,
+            userInput = userInput,
+            imageDataUrl = imageDataUrl,
         )
 
         var produced: List<PendingMessage> = emptyList()
@@ -407,6 +449,16 @@ class AiRepository(
     private companion object {
         /** 压缩时永远保留的最近消息数，保证上下文里仍有近期细节。 */
         const val KEEP_RECENT_MESSAGES = 10
+
+        /** 截图轮次落库的文本：气泡与历史里只出现这一句，图片本身不入库。 */
+        const val SCREENSHOT_USER_CONTENT = "［截图记账］识别截图里的交易"
+
+        /** 发给模型的识别要求。只跟本轮请求走，不落库，避免历史里重复同一段指令。 */
+        const val SCREENSHOT_INSTRUCTION =
+            "请识别这张截图里的全部交易，并为每一笔生成记账卡片：" +
+                "时间（日期，能看清就带时刻）、金额、收/支方向、商户或用途。" +
+                "金额用图中显示的实付金额；有多笔就逐笔调用 propose_add_bill，不要漏也不要合并成一笔。" +
+                "商户名写进 note，分类从可用分类中选择。识别不到交易时如实说明，不要编造。"
     }
 
 }

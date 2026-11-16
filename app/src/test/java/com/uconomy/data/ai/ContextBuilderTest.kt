@@ -120,6 +120,32 @@ class ContextBuilderTest {
     }
 
     @Test
+    fun `截图只挂在最后一条用户消息上并追加识别规则`() {
+        val messages = builder.build(
+            ContextRequest(
+                history = listOf(message(1, AiMessage.ROLE_USER, "早上好")),
+                userInput = "识别这张截图",
+                imageDataUrl = "data:image/jpeg;base64,QUJD",
+            ),
+        )
+
+        val last = messages.last()
+        assertEquals(AiMessage.ROLE_USER, last.role)
+        assertEquals("data:image/jpeg;base64,QUJD", last.imageDataUrl)
+        // 历史消息永远不带图，否则每轮都会把几 MB 的 base64 重新发一遍。
+        assertTrue(messages.drop(1).dropLast(1).all { it.imageDataUrl == null })
+        assertTrue(messages.first().content.orEmpty().contains("截图"))
+    }
+
+    @Test
+    fun `纯文字对话不注入截图规则`() {
+        val system = builder.build(ContextRequest(history = emptyList(), userInput = "你好"))
+            .first().content.orEmpty()
+
+        assertFalse(system.contains("本轮用户发来了一张支付/账单截图"))
+    }
+
+    @Test
     fun `历史只保留最近十条`() {
         val history = (1L..20L).map { message(it, AiMessage.ROLE_USER, "第 $it 条") }
 

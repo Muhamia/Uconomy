@@ -11,6 +11,7 @@ import com.uconomy.data.ai.ChatStreamEvent
 import com.uconomy.data.ai.ChatRequest
 import com.uconomy.data.ai.ContextBuilder
 import com.uconomy.data.ai.KeyCipher
+import com.uconomy.data.ai.ScreenshotImage
 import com.uconomy.data.ai.SecretStore
 import com.uconomy.data.ai.ToolExecutor
 import com.uconomy.data.ai.ToolRegistry
@@ -30,6 +31,7 @@ import kotlinx.coroutines.withTimeout
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -186,6 +188,89 @@ class ChatViewModelTest {
             }
             assertEquals(50.0, bills.single().amount, 0.0001)
         }
+    }
+
+    @Test
+    fun `发送截图后落库文字消息并复位识别态`() = runBlocking {
+        enableAi()
+        createViewModel(
+            FakeChatClient(
+                listOf(listOf(ChatStreamEvent.TextDelta("没认出交易"), ChatStreamEvent.Completed)),
+            ),
+        )
+        awaitState { it.currentSessionId > 0L }
+
+        viewModel.onEvent(ChatUiEvent.SendImage(ScreenshotImage(base64 = "QUJD")))
+
+        val done = awaitState { !it.isSending && it.messages.size >= 2 }
+        assertFalse(done.isRecognizing)
+        assertEquals(2, done.messages.size)
+        // 气泡里只显示一句文字，图片本身不进消息表。
+        assertTrue(done.messages.first().message.content.contains("截图"))
+    }
+
+    @Test
+    fun `截图发送后立刻记录待删除的原始 Uri`() = runBlocking {
+        enableAi()
+        createViewModel(
+            FakeChatClient(
+                listOf(listOf(ChatStreamEvent.TextDelta("没认出交易"), ChatStreamEvent.Completed)),
+            ),
+        )
+        awaitState { it.currentSessionId > 0L }
+
+        viewModel.onEvent(
+            ChatUiEvent.SendImage(
+                ScreenshotImage(base64 = "QUJD"),
+                sourceUri = "content://media/picker/0/media/42",
+            ),
+        )
+
+        val asking = awaitState { it.pendingDeleteUri != null }
+        assertEquals("content://media/picker/0/media/42", asking.pendingDeleteUri)
+
+        // 等这一轮真正结束再收尾：否则 tearDown 关库时协程还在写，异常会漏到下一个测试类。
+        awaitState { !it.isSending && it.messages.size >= 2 }
+
+        // 用户点「保留」后询问不再出现。
+        viewModel.onEvent(ChatUiEvent.KeepScreenshot)
+        assertNull(viewModel.uiState.value.pendingDeleteUri)
+    }
+
+    @Test
+    fun `关掉询问开关后不再弹删除询问`() = runBlocking {
+        enableAi()
+        settings.setAskDeleteScreenshot(false)
+        createViewModel(
+            FakeChatClient(
+                listOf(listOf(ChatStreamEvent.TextDelta("没认出交易"), ChatStreamEvent.Completed)),
+            ),
+        )
+        awaitState { it.currentSessionId > 0L }
+
+        viewModel.onEvent(
+            ChatUiEvent.SendImage(
+                ScreenshotImage(base64 = "QUJD"),
+                sourceUri = "content://media/picker/0/media/42",
+            ),
+        )
+
+        val done = awaitState { !it.isSending && it.messages.size >= 2 }
+        assertNull(done.pendingDeleteUri)
+    }
+
+    @Test
+    fun `图片读取失败会以提示形式暴露`() = runBlocking {
+        enableAi()
+        createViewModel(FakeChatClient(emptyList()))
+        awaitState { it.currentSessionId > 0L }
+
+        viewModel.onEvent(ChatUiEvent.ImageLoadFailed("这张图片无法读取，请换一张截图试试"))
+
+        assertEquals(
+            "这张图片无法读取，请换一张截图试试",
+            viewModel.uiState.value.errorMessage?.text,
+        )
     }
 
     @Test

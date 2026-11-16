@@ -19,6 +19,8 @@ import kotlinx.coroutines.launch
 data class AiConfigUiState(
     val baseUrl: String = "",
     val model: String = "",
+    /** 识图模型；空串表示复用 [model]。 */
+    val visionModel: String = "",
     /** 已保存 Key 的掩码；null 表示还没配。 */
     val keyMasked: String? = null,
     /** 用户正在输入的新 Key；空串表示不修改。 */
@@ -36,6 +38,7 @@ data class AiConfigUiState(
 sealed interface AiConfigEvent {
     data class BaseUrlChanged(val value: String) : AiConfigEvent
     data class ModelChanged(val value: String) : AiConfigEvent
+    data class VisionModelChanged(val value: String) : AiConfigEvent
     data class KeyChanged(val value: String) : AiConfigEvent
     data class PresetPicked(val preset: AiPreset) : AiConfigEvent
     data object Save : AiConfigEvent
@@ -60,6 +63,7 @@ class AiConfigViewModel(
         AiConfigUiState(
             baseUrl = settings.current.baseUrl,
             model = settings.current.model,
+            visionModel = settings.current.visionModel,
             keyMasked = secrets.masked(),
         ),
     )
@@ -73,6 +77,10 @@ class AiConfigViewModel(
 
             is AiConfigEvent.ModelChanged -> _uiState.update {
                 it.copy(model = event.value, testMessage = null)
+            }
+
+            is AiConfigEvent.VisionModelChanged -> _uiState.update {
+                it.copy(visionModel = event.value, testMessage = null)
             }
 
             is AiConfigEvent.KeyChanged -> _uiState.update {
@@ -109,6 +117,7 @@ class AiConfigViewModel(
         val state = _uiState.value
         settings.setBaseUrl(state.baseUrl)
         settings.setModel(state.model)
+        settings.setVisionModel(state.visionModel)
         if (state.keyInput.isNotBlank()) {
             secrets.save(state.keyInput)
         }

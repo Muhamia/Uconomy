@@ -134,6 +134,21 @@ fun AiConfigRoute(
             )
 
             OutlinedTextField(
+                value = state.visionModel,
+                onValueChange = { viewModel.onEvent(AiConfigEvent.VisionModelChanged(it)) },
+                modifier = Modifier.fillMaxWidth(),
+                label = { Text("识图模型（可选）") },
+                placeholder = { Text("如 qwen-vl-plus、gpt-4o") },
+                supportingText = {
+                    Text(
+                        "截图记账要把图片发给模型识别，需要支持视觉的模型。" +
+                            "留空则复用上面的模型；文字对话仍用上面的模型。",
+                    )
+                },
+                singleLine = true,
+            )
+
+            OutlinedTextField(
                 value = state.keyInput,
                 onValueChange = { viewModel.onEvent(AiConfigEvent.KeyChanged(it)) },
                 modifier = Modifier

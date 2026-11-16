@@ -9,6 +9,7 @@ import com.uconomy.data.ai.AiConfig
 import com.uconomy.data.ai.AiRepository
 import com.uconomy.data.ai.AiSettings
 import com.uconomy.data.ai.ChatEvent
+import com.uconomy.data.ai.ScreenshotImage
 import com.uconomy.data.ai.SecretStore
 import com.uconomy.data.ai.ToolCall
 import com.uconomy.data.model.AiMessage
@@ -20,6 +21,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.filter
@@ -57,6 +59,15 @@ data class ChatUiState(
     /** 正在执行的工具名，用来显示「正在查询账单…」。 */
     val activeTools: List<String> = emptyList(),
     val isSending: Boolean = false,
+    /** 本轮是截图识别：占位文案显示「正在识别截图…」而不是「正在思考…」。 */
+    val isRecognizing: Boolean = false,
+    /**
+     * 发送截图后等待用户决定「要不要删除相册里的原图」的 Uri（字符串形态）。
+     *
+     * 只存在内存里：询问是一次性交互，没必要落库；null 表示没有待处理的询问。
+     * ViewModel 只存字符串不存 `android.net.Uri`，保持可在纯 JVM 上测试。
+     */
+    val pendingDeleteUri: String? = null,
     /** 正在压缩：顶栏按钮显示进度并禁用。 */
     val isCompressing: Boolean = false,
     /** 压缩会花一次模型调用，点按钮先弹确认。 */
@@ -82,6 +93,20 @@ data class ChatUiState(
 
 sealed interface ChatUiEvent {
     data class Send(val text: String) : ChatUiEvent
+
+    /** 用户在相册里选好了截图，交给模型识别记账。 */
+    data class SendImage(
+        val image: ScreenshotImage,
+        /** 相册里的原始 Uri；发送后据此询问「要不要删除原图」。 */
+        val sourceUri: String? = null,
+    ) : ChatUiEvent
+
+    /** 截图读取/压缩失败（Uri 失效、文件损坏）。 */
+    data class ImageLoadFailed(val message: String) : ChatUiEvent
+
+    /** 用户选择保留原图（或已经处理完删除询问）。 */
+    data object KeepScreenshot : ChatUiEvent
+
     data object Stop : ChatUiEvent
     /** 点压缩按钮：先弹确认（会花一次模型调用）。 */
     data object CompressClicked : ChatUiEvent
@@ -196,6 +221,15 @@ class ChatViewModel(
     fun onEvent(event: ChatUiEvent) {
         when (event) {
             is ChatUiEvent.Send -> send(event.text)
+
+            is ChatUiEvent.SendImage -> sendImage(event.image, event.sourceUri)
+
+            is ChatUiEvent.KeepScreenshot -> _uiState.update { it.copy(pendingDeleteUri = null) }
+
+            is ChatUiEvent.ImageLoadFailed -> _uiState.update {
+                it.copy(errorMessage = TransientMessage(event.message))
+            }
+
             ChatUiEvent.Stop -> stop()
             ChatUiEvent.CompressClicked -> _uiState.update {
                 it.copy(showCompressConfirm = true)
@@ -272,25 +306,56 @@ class ChatViewModel(
     }
 
     private fun send(text: String) {
-        val state = _uiState.value
-        if (state.isSending) return
         val trimmed = text.trim()
         if (trimmed.isEmpty()) return
+        startTurn(isRecognizing = false) { sessionId -> aiRepository.send(sessionId, trimmed) }
+    }
+
+    /**
+     * 发送截图，并在同一时刻把「待删除的原图」记下来——
+     * 需求是「发送后立刻询问」，所以询问与识别并行，不阻塞模型返回。
+     */
+    private fun sendImage(image: ScreenshotImage, sourceUri: String?) {
+        val started = startTurn(isRecognizing = true) { sessionId ->
+            aiRepository.sendImage(sessionId, image)
+        }
+        if (!started) return
+        val shouldAsk = sourceUri != null && aiSettings.current.askDeleteScreenshot
+        _uiState.update {
+            it.copy(pendingDeleteUri = sourceUri.takeIf { shouldAsk })
+        }
+    }
+
+    /**
+     * 一轮对话的公共外壳：发送态、流式文本、工具提示与错误处理。
+     *
+     * 文字与截图两条入口只有「调哪个 Repository 函数」不同，
+     * 因此把状态机放在这里，避免两份几乎一样的 collect 逻辑走偏。
+     *
+     * @return 是否真的发起了这一轮（会话未就绪或正在发送时返回 false）。
+     */
+    private fun startTurn(
+        isRecognizing: Boolean,
+        turn: (sessionId: Long) -> Flow<ChatEvent>,
+    ): Boolean {
+        val state = _uiState.value
+        if (state.isSending) return false
         val sessionId = state.currentSessionId
-        if (sessionId <= 0L) return
+        if (sessionId <= 0L) return false
 
         sendingJob = viewModelScope.launch {
             val builder = StringBuilder()
             _uiState.update {
                 it.copy(
                     isSending = true,
+                    isRecognizing = isRecognizing,
                     streamingText = "",
                     activeTools = emptyList(),
                     errorMessage = null,
                 )
             }
             try {
-                aiRepository.send(sessionId, trimmed).collect { event ->
+                turn(sessionId).collect { event ->
                     when (event) {
                         is ChatEvent.Delta -> {
                             builder.append(event.text)
@@ -326,6 +391,7 @@ class ChatViewModel(
                 finishSending()
             }
         }
+        return true
     }
 
     private fun stop() {
@@ -358,7 +424,12 @@ class ChatViewModel(
 
     private fun finishSending() {
         _uiState.update {
-            it.copy(isSending = false, streamingText = "", activeTools = emptyList())
+            it.copy(
+                isSending = false,
+                isRecognizing = false,
+                streamingText = "",
+                activeTools = emptyList(),
+            )
         }
     }
 

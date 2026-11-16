@@ -69,7 +69,12 @@ class OpenAiChatClient(
         try {
             call.execute().use { response ->
                 if (!response.isSuccessful) {
-                    emit(ChatStreamEvent.Failed(httpMessage(response.code, response.body?.string())))
+                    val hasImage = request.messages.any { !it.imageDataUrl.isNullOrBlank() }
+                    emit(
+                        ChatStreamEvent.Failed(
+                            httpMessage(response.code, response.body?.string(), hasImage),
+                        ),
+                    )
                     return@use
                 }
                 val source = response.body?.source()
@@ -121,10 +126,16 @@ class OpenAiChatClient(
     }
 
     /** 把 HTTP 状态翻译成用户能看懂的中文，不包含任何请求头。 */
-    private fun httpMessage(code: Int, body: String?): String {
+    private fun httpMessage(code: Int, body: String?, hasImage: Boolean = false): String {
         val hint = when (code) {
             401, 403 -> "API Key 无效或没有该模型的权限"
             404 -> "接口地址不存在，请检查 baseUrl（应指向 /v1）"
+            // 400/422 带图基本都是「这个模型不吃图片」，必须给出可执行的下一步。
+            400, 422 -> if (hasImage) {
+                "当前模型可能不支持图片输入，请在「设置 → AI → API 配置」里填写识图模型（如 qwen-vl-plus、gpt-4o）"
+            } else {
+                "请求被模型拒绝（HTTP $code）"
+            }
             429 -> "请求过于频繁或额度不足"
             in 500..599 -> "模型服务暂时不可用，请稍后重试"
             else -> "模型服务返回错误（HTTP $code）"

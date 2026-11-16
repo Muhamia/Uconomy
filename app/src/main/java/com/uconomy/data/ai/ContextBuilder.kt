@@ -27,6 +27,12 @@ data class ContextRequest(
     val expenseCategories: List<String> = emptyList(),
     val incomeCategories: List<String> = emptyList(),
     val userInput: String,
+    /**
+     * 本轮要一并交给模型识别的截图（data URL）。为 null 时是纯文本对话。
+     *
+     * 只影响「本轮最后一条 user 消息」：历史消息永远是文字，图片不会重复上传。
+     */
+    val imageDataUrl: String? = null,
 )
 
 /**
@@ -51,7 +57,11 @@ class ContextBuilder(
             content = systemPrompt(request),
         )
         selectHistory(request.history).forEach { messages += it.toChatMessage() }
-        messages += ChatMessage(role = AiMessage.ROLE_USER, content = request.userInput.trim())
+        messages += ChatMessage(
+            role = AiMessage.ROLE_USER,
+            content = request.userInput.trim(),
+            imageDataUrl = request.imageDataUrl,
+        )
         return messages
     }
 
@@ -92,6 +102,15 @@ class ContextBuilder(
                 appendLine()
                 appendLine("此前对话摘要：")
                 appendLine(request.summary.trim())
+            }
+            if (!request.imageDataUrl.isNullOrBlank()) {
+                appendLine()
+                appendLine("本轮用户发来了一张支付/账单截图，请先从图中识别交易信息：")
+                appendLine("1. 逐笔识别交易时间（日期，能看清就带时刻）、金额、收/支方向与商户或用途；有多笔就逐笔处理，不要合并；")
+                appendLine("2. 每一笔都调用 propose_add_bill 生成待确认卡片，不要只用文字作答；")
+                appendLine("3. 金额取图中显示的实付金额；日期用图上的日期与时间，看不清就不传 time；")
+                appendLine("4. 商户名写进 note，分类必须从上面的可用分类中选择；")
+                appendLine("5. 图中没有可识别的交易时如实说明，绝不编造金额。")
             }
             appendLine()
             appendLine("规则：")

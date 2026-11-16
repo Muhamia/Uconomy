@@ -54,6 +54,8 @@ import com.uconomy.ui.classify.ClassifyRoute
 import com.uconomy.ui.editbill.EditBillRoute
 import com.uconomy.ui.home.HomeRoute
 import com.uconomy.ui.pending.PendingRoute
+import com.uconomy.ui.settings.AiSettingsRoute
+import com.uconomy.ui.settings.AutoRecordSettingsRoute
 import com.uconomy.ui.settings.SettingsRoute
 import com.uconomy.ui.unrecognized.UnrecognizedRoute
 import kotlinx.coroutines.flow.filter
@@ -67,6 +69,12 @@ object Routes {
     const val BILLS = "bills?focusSearch={focusSearch}"
     const val PENDING = "pending"
     const val SETTINGS = "settings"
+
+    /** 设置二级页：自动记账的所有开关项。 */
+    const val SETTINGS_AUTO_RECORD = "settings/auto_record"
+
+    /** 设置二级页：AI 的开关项与 API 配置 / 记忆入口。 */
+    const val SETTINGS_AI = "settings/ai"
 
     /** 新增/补录记账。note 用于「无法识别」页补录时预填通知原文。 */
     const val ADD_BILL = "add_bill?note={note}&time={time}&eventId={eventId}"
@@ -422,14 +430,32 @@ fun UconomyApp(
             }
             composable(Routes.SETTINGS) {
                 SettingsRoute(
+                    onMenuClick = openDrawer,
+                    onNavigateToAutoRecord = {
+                        navController.navigate(Routes.SETTINGS_AUTO_RECORD)
+                    },
+                    onNavigateToAi = { navController.navigate(Routes.SETTINGS_AI) },
+                    onNavigateToCategories = {
+                        navController.navigate(Routes.categories(isIncome = false))
+                    },
+                )
+            }
+            composable(Routes.SETTINGS_AUTO_RECORD) {
+                AutoRecordSettingsRoute(
                     repository = repository,
                     autoRecordSettings = autoRecordSettings,
                     reminderScheduler = reminderScheduler,
                     aiSettings = aiSettings,
-                    onMenuClick = openDrawer,
-                    onNavigateToCategories = {
-                        navController.navigate(Routes.categories(isIncome = false))
-                    },
+                    onBack = safeBack(navController),
+                )
+            }
+            composable(Routes.SETTINGS_AI) {
+                AiSettingsRoute(
+                    repository = repository,
+                    autoRecordSettings = autoRecordSettings,
+                    reminderScheduler = reminderScheduler,
+                    aiSettings = aiSettings,
+                    onBack = safeBack(navController),
                     onNavigateToAiConfig = { navController.navigate(Routes.AI_CONFIG) },
                     onNavigateToAiMemory = { navController.navigate(Routes.AI_MEMORY) },
                 )

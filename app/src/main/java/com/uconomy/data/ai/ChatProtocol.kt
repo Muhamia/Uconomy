@@ -1,15 +1,30 @@
 ﻿package com.uconomy.data.ai
 
 import kotlinx.serialization.ExperimentalSerializationApi
+import kotlinx.serialization.KSerializer
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.SerializationException
+import kotlinx.serialization.descriptors.SerialDescriptor
+import kotlinx.serialization.descriptors.buildClassSerialDescriptor
+import kotlinx.serialization.descriptors.element
+import kotlinx.serialization.encoding.Decoder
+import kotlinx.serialization.encoding.Encoder
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonDecoder
+import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonEncoder
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.buildJsonArray
+import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.decodeFromJsonElement
+import kotlinx.serialization.json.encodeToJsonElement
 import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.put
 
 /**
  * OpenAI Chat Completions 协议的数据结构。
@@ -35,13 +50,94 @@ data class ChatRequest(
     @SerialName("max_tokens") val maxTokens: Int? = null,
 )
 
-@Serializable
+@Serializable(with = ChatMessageSerializer::class)
 data class ChatMessage(
     val role: String,
     val content: String? = null,
     @SerialName("tool_calls") val toolCalls: List<ToolCall>? = null,
     @SerialName("tool_call_id") val toolCallId: String? = null,
+    /**
+     * 非空时把 `content` 序列化成 OpenAI 多模态数组（`text` + `image_url`）。
+     *
+     * 只有「用截图记账」这一轮会填值：图片 base64 只活在本次请求里，
+     * 历史消息、工具往返、`ping` 仍然是普通字符串，不会把几 MB 的 base64 反复发出去。
+     */
+    val imageDataUrl: String? = null,
 )
+
+/**
+ * [ChatMessage] 的自定义序列化：有图时把 `content` 换成多模态数组，没图时保持字符串。
+ *
+ * 用自定义序列化而不是另建一套 DTO，是为了让 `tool_calls` / `tool_call_id` 的
+ * 序列化结果与 `explicitNulls = false` 下的默认行为完全一致——这些字段一旦形状变了，
+ * 服务端会直接 400。
+ */
+object ChatMessageSerializer : KSerializer<ChatMessage> {
+
+    override val descriptor: SerialDescriptor =
+        buildClassSerialDescriptor("com.uconomy.data.ai.ChatMessage") {
+            element<String>("role")
+            element<String?>("content", isOptional = true)
+        }
+
+    override fun serialize(encoder: Encoder, value: ChatMessage) {
+        val jsonEncoder = encoder as? JsonEncoder
+            ?: throw SerializationException("ChatMessage 只能序列化为 JSON")
+        val image = value.imageDataUrl
+        val element = buildJsonObject {
+            put("role", value.role)
+            if (image.isNullOrBlank()) {
+                value.content?.let { put("content", it) }
+            } else {
+                put(
+                    "content",
+                    buildJsonArray {
+                        add(
+                            buildJsonObject {
+                                put("type", "text")
+                                put("text", value.content.orEmpty())
+                            },
+                        )
+                        add(
+                            buildJsonObject {
+                                put("type", "image_url")
+                                put("image_url", buildJsonObject { put("url", image) })
+                            },
+                        )
+                    },
+                )
+            }
+            value.toolCalls?.let { put("tool_calls", jsonEncoder.json.encodeToJsonElement(it)) }
+            value.toolCallId?.let { put("tool_call_id", it) }
+        }
+        jsonEncoder.encodeJsonElement(element)
+    }
+
+    override fun deserialize(decoder: Decoder): ChatMessage {
+        val jsonDecoder = decoder as? JsonDecoder
+            ?: throw SerializationException("ChatMessage 只能从 JSON 反序列化")
+        val root = jsonDecoder.decodeJsonElement().jsonObject
+        return ChatMessage(
+            role = root["role"]?.jsonPrimitive?.contentOrNull.orEmpty(),
+            content = root["content"]?.let { contentText(it) },
+            toolCalls = root["tool_calls"]?.let { calls ->
+                runCatching {
+                    chatJson.decodeFromJsonElement<List<ToolCall>>(calls)
+                }.getOrNull()
+            },
+            toolCallId = root["tool_call_id"]?.jsonPrimitive?.contentOrNull,
+        )
+    }
+
+    /** 数组形式（带图）只取 text 部分：请求方向用不到图片，回读时丢掉即可。 */
+    private fun contentText(element: JsonElement): String? = when (element) {
+        is JsonArray -> element.joinToString("\n") { part ->
+            part.jsonObject["text"]?.jsonPrimitive?.contentOrNull.orEmpty()
+        }.trim().ifEmpty { null }
+
+        else -> element.jsonPrimitive.contentOrNull
+    }
+}
 
 @Serializable
 data class ToolCall(

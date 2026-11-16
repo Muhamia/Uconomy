@@ -36,12 +36,29 @@ data class AiConfig(
     val startPage: AiStartPage = AiStartPage.HOME,
     val baseUrl: String = DEFAULT_BASE_URL,
     val model: String = DEFAULT_MODEL,
+    /**
+     * 截图识别（多模态）用的模型名，留空表示复用 [model]。
+     *
+     * 单列一个字段的原因：文字对话常用 deepseek-chat / qwen-plus 这类纯文本模型，
+     * 它们不接受图片输入；用户可只在识图时换成一个支持视觉的模型（如 qwen-vl-plus、gpt-4o）。
+     */
+    val visionModel: String = "",
     /** 首次开启 AI 时用户必须确认「账单会发送给模型服务商」，未确认为 false。 */
     val privacyAccepted: Boolean = false,
+    /**
+     * 发送截图后是否询问「要不要删除相册里的原图」。
+     *
+     * 默认开启：截图记账最常见的心智是「记完这笔就把截图清掉」。
+     * 但它是破坏性操作的入口，所以允许关闭；真正删除还要过系统确认，见 `ScreenshotDeleter`。
+     */
+    val askDeleteScreenshot: Boolean = true,
     val totalPromptTokens: Long = 0,
     val totalCompletionTokens: Long = 0,
 ) {
     val totalTokens: Long get() = totalPromptTokens + totalCompletionTokens
+
+    /** 截图识别实际使用的模型：没单独配置就回退到对话模型。 */
+    val effectiveVisionModel: String get() = visionModel.trim().ifEmpty { model }
 
     /** 规范化后的接口地址：去掉尾部斜杠，兼容用户把完整路径也粘进来的情况。 */
     val chatCompletionsUrl: String
@@ -99,7 +116,14 @@ class AiSettings(context: Context) {
 
     fun setModel(model: String) = update { putString(KEY_MODEL, model.trim()) }
 
+    /** 识图模型；传空串表示回退到 [AiConfig.model]。 */
+    fun setVisionModel(model: String) = update { putString(KEY_VISION_MODEL, model.trim()) }
+
     fun setPrivacyAccepted(value: Boolean) = update { putBoolean(KEY_PRIVACY_ACCEPTED, value) }
+
+    /** 发送截图后是否询问删除原图。 */
+    fun setAskDeleteScreenshot(value: Boolean) =
+        update { putBoolean(KEY_ASK_DELETE_SCREENSHOT, value) }
 
     /** 每轮对话结束后累加，只做展示，不参与任何业务判断。 */
     fun addTokenUsage(promptTokens: Long, completionTokens: Long) {
@@ -135,7 +159,9 @@ class AiSettings(context: Context) {
             .orEmpty().ifBlank { AiConfig.DEFAULT_BASE_URL },
         model = prefs.getString(KEY_MODEL, AiConfig.DEFAULT_MODEL)
             .orEmpty().ifBlank { AiConfig.DEFAULT_MODEL },
+        visionModel = prefs.getString(KEY_VISION_MODEL, null).orEmpty().trim(),
         privacyAccepted = prefs.getBoolean(KEY_PRIVACY_ACCEPTED, false),
+        askDeleteScreenshot = prefs.getBoolean(KEY_ASK_DELETE_SCREENSHOT, true),
         totalPromptTokens = prefs.getLong(KEY_PROMPT_TOKENS, 0),
         totalCompletionTokens = prefs.getLong(KEY_COMPLETION_TOKENS, 0),
     )
@@ -160,7 +186,9 @@ class AiSettings(context: Context) {
         private const val KEY_START_PAGE = "start_page"
         private const val KEY_BASE_URL = "base_url"
         private const val KEY_MODEL = "model"
+        private const val KEY_VISION_MODEL = "vision_model"
         private const val KEY_PRIVACY_ACCEPTED = "privacy_accepted"
+        private const val KEY_ASK_DELETE_SCREENSHOT = "ask_delete_screenshot"
         private const val KEY_PROMPT_TOKENS = "total_prompt_tokens"
         private const val KEY_COMPLETION_TOKENS = "total_completion_tokens"
         private const val KEY_LAST_MISSED_REMIND = "last_missed_remind_date"

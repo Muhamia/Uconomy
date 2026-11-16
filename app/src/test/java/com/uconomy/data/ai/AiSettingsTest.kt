@@ -107,6 +107,39 @@ class AiSettingsTest {
     }
 
     @Test
+    fun `识图模型为空时回退到对话模型`() {
+        val settings = AiSettings(context)
+        settings.setModel("deepseek-chat")
+
+        assertEquals("", settings.current.visionModel)
+        assertEquals("deepseek-chat", settings.current.effectiveVisionModel)
+    }
+
+    @Test
+    fun `识图模型可单独配置并持久化`() {
+        AiSettings(context).apply {
+            setModel("deepseek-chat")
+            setVisionModel(" qwen-vl-plus ")
+        }
+
+        val reloaded = AiSettings(context).current
+        assertEquals("qwen-vl-plus", reloaded.visionModel)
+        assertEquals("qwen-vl-plus", reloaded.effectiveVisionModel)
+        // 文字对话的模型不受影响。
+        assertEquals("deepseek-chat", reloaded.model)
+    }
+
+    @Test
+    fun `截图删除询问默认开启，可关闭并持久化`() {
+        val settings = AiSettings(context)
+        assertTrue(settings.current.askDeleteScreenshot)
+
+        settings.setAskDeleteScreenshot(false)
+
+        assertFalse(AiSettings(context).current.askDeleteScreenshot)
+    }
+
+    @Test
     fun `未知的启动页名称回退到首页`() {
         context.getSharedPreferences(AiSettings.FILE_NAME, Context.MODE_PRIVATE)
             .edit().putString("start_page", "SOMEWHERE").commit()

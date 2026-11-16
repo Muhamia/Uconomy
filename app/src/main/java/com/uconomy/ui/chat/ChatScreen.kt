@@ -1,6 +1,13 @@
 ﻿package com.uconomy.ui.chat
 
 import androidx.compose.foundation.layout.Arrangement
+import android.app.Activity
+import android.net.Uri
+import android.os.Build
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.IntentSenderRequest
+import androidx.activity.result.PickVisualMediaRequest
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -54,6 +61,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.LayoutDirection
@@ -66,12 +74,16 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.uconomy.data.ai.AiRepository
 import com.uconomy.data.ai.AiSettings
+import com.uconomy.data.ai.ScreenshotEncoder
 import com.uconomy.data.ai.SecretStore
 import com.uconomy.data.model.AiMessage
 import com.uconomy.data.model.PendingAction
+import com.uconomy.ui.common.TransientMessage
 import com.uconomy.ui.common.showTransientMessage
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.util.Locale
 
 /** 空态快捷提问：覆盖「查账 / 归因 / 省钱 / 记一笔」四条最常用路径。 */
@@ -204,6 +216,64 @@ private fun ChatScreen(
     var input by rememberSaveable { mutableStateOf("") }
     var editing by remember { mutableStateOf<Pair<Long, Int>?>(null) }
     val listState = rememberLazyListState()
+
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    // 系统照片选择器：不需要存储权限，也不需要相机权限；选完立刻压缩成 base64。
+    val imagePicker = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.PickVisualMedia(),
+    ) { uri ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        scope.launch {
+            val result = withContext(Dispatchers.IO) { ScreenshotEncoder.prepare(context, uri) }
+            result.fold(
+                // 带上原始 Uri：发送后要据此询问「要不要删除原图」。
+                onSuccess = { image ->
+                    onEvent(ChatUiEvent.SendImage(image, sourceUri = uri.toString()))
+                },
+                onFailure = { error ->
+                    onEvent(ChatUiEvent.ImageLoadFailed(error.message ?: "无法读取这张图片"))
+                },
+            )
+        }
+    }
+
+    // 系统删除确认：用户点「允许」才会真正删除，应用始终没有相册写权限。
+    val deleteLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.StartIntentSenderForResult(),
+    ) { result ->
+        val text = if (result.resultCode == Activity.RESULT_OK) {
+            "已删除这张截图"
+        } else {
+            "已保留这张截图"
+        }
+        scope.launch { snackbarHostState.showTransientMessage(TransientMessage(text)) }
+    }
+
+    /**
+     * 先关掉询问框，再发起系统删除。
+     *
+     * 失败原因（拿不到权限、Uri 已失效、厂商 ROM 拦截）都不是用户能理解的，
+     * 统一降级成「请在相册中手动删除」，且不再重复询问同一张图。
+     */
+    fun requestDeleteScreenshot(uriString: String) {
+        onEvent(ChatUiEvent.KeepScreenshot)
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return
+        runCatching {
+            ScreenshotDeleter.createDeleteRequest(
+                context = context,
+                uri = ScreenshotDeleter.toMediaStoreUri(Uri.parse(uriString)),
+            )
+        }.onSuccess { request ->
+            deleteLauncher.launch(IntentSenderRequest.Builder(request.intentSender).build())
+        }.onFailure {
+            scope.launch {
+                snackbarHostState.showTransientMessage(
+                    TransientMessage("无法自动删除这张图片，请在相册中手动删除"),
+                )
+            }
+        }
+    }
 
     val visibleMessages = state.messages.filter { item ->
         item.message.role != AiMessage.ROLE_TOOL &&
@@ -341,7 +411,7 @@ private fun ChatScreen(
                             )
                         } else if (state.activeTools.isEmpty()) {
                             Text(
-                                text = "正在思考…",
+                                text = if (state.isRecognizing) "正在识别截图…" else "正在思考…",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
@@ -361,6 +431,11 @@ private fun ChatScreen(
                     value = input,
                     onValueChange = { input = it },
                     isSending = state.isSending,
+                    onPickImage = {
+                        imagePicker.launch(
+                            PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly),
+                        )
+                    },
                     onSend = {
                         val text = input
                         input = ""
@@ -393,6 +468,40 @@ private fun ChatScreen(
             )
         } else {
             editing = null
+        }
+    }
+
+    // 发送截图后立刻询问是否删除原图；Android 10 及以下没有删除 API，只提示手动删除。
+    val pendingDeleteUri = state.pendingDeleteUri
+    if (pendingDeleteUri != null) {
+        if (ScreenshotDeleter.isSupported) {
+            AlertDialog(
+                onDismissRequest = { onEvent(ChatUiEvent.KeepScreenshot) },
+                title = { Text("删除这张截图？") },
+                text = {
+                    Text(
+                        "截图已经发给 AI 识别。要不要顺便从相册删掉原图？" +
+                            "系统随后还会再确认一次，删除后无法恢复。",
+                    )
+                },
+                confirmButton = {
+                    TextButton(onClick = { requestDeleteScreenshot(pendingDeleteUri) }) {
+                        Text("删除")
+                    }
+                },
+                dismissButton = {
+                    TextButton(onClick = { onEvent(ChatUiEvent.KeepScreenshot) }) {
+                        Text("保留")
+                    }
+                },
+            )
+        } else {
+            LaunchedEffect(pendingDeleteUri) {
+                onEvent(ChatUiEvent.KeepScreenshot)
+                snackbarHostState.showTransientMessage(
+                    TransientMessage("当前系统不支持自动删除相册图片，可在相册中手动删除"),
+                )
+            }
         }
     }
 
@@ -551,6 +660,7 @@ private fun InputBar(
     value: String,
     onValueChange: (String) -> Unit,
     isSending: Boolean,
+    onPickImage: () -> Unit,
     onSend: () -> Unit,
     onStop: () -> Unit,
 ) {
@@ -560,6 +670,13 @@ private fun InputBar(
             .padding(horizontal = 12.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
+        // 用文字按钮而不是图标：material-icons-core 里没有图片类图标，
+        // 为它单独引入 material-icons-extended 会让 APK 多出几十 MB。
+        TextButton(
+            onClick = onPickImage,
+            enabled = !isSending,
+            contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 8.dp),
+        ) { Text("截图") }
         OutlinedTextField(
             value = value,
             onValueChange = onValueChange,
@@ -591,7 +708,8 @@ private fun EmptyState(onSuggestion: (String) -> Unit) {
     ) {
         Text("问点什么，或直接说一笔账", style = MaterialTheme.typography.titleMedium)
         Text(
-            text = "例如「昨天吃饭 50」「这个月为什么超支」「给我省钱的建议」。",
+            text = "例如「昨天吃饭 50」「这个月为什么超支」「给我省钱的建议」。" +
+                "也可以点左下角「截图」，把微信/支付宝的付款截图交给 AI 自动记账。",
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )

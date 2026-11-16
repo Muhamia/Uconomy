@@ -44,7 +44,11 @@ class AiRepositoryTest : RepositoryTestBase() {
         var callCount = 0
             private set
 
+        /** 每次请求都留一份，便于断言模型名与是否带了图片。 */
+        val requests = mutableListOf<ChatRequest>()
+
         override fun stream(request: ChatRequest): Flow<ChatStreamEvent> = flow {
+            requests += request
             val events = rounds.getOrElse(callCount) { emptyList() }
             callCount++
             events.forEach { emit(it) }
@@ -413,6 +417,141 @@ class AiRepositoryTest : RepositoryTestBase() {
         val events = ai.send(sessionId, "   ").toList()
 
         assertTrue(events.isEmpty())
+        assertTrue(ai.messages(sessionId).first().isEmpty())
+    }
+
+    @Test
+    fun `截图轮次用识图模型，且图片不进入历史`() = runTest {
+        enableAi()
+        settings.setModel("text-model")
+        settings.setVisionModel("vision-model")
+        val client = FakeChatClient(
+            listOf(
+                listOf(
+                    addBillCall(
+                        """{"amount":32.5,"category":"餐饮","is_income":false,"note":"瑞幸咖啡"}""",
+                    ),
+                    ChatStreamEvent.Completed,
+                ),
+                listOf(
+                    ChatStreamEvent.TextDelta("识别到一笔：瑞幸咖啡 32.5 元"),
+                    ChatStreamEvent.Completed,
+                ),
+                listOf(ChatStreamEvent.TextDelta("记的是瑞幸咖啡"), ChatStreamEvent.Completed),
+            ),
+        )
+        val ai = repository(client)
+        val sessionId = ai.ensureSession()
+
+        ai.sendImage(sessionId, ScreenshotImage(base64 = "QUJD")).toList()
+
+        val imageTurn = client.requests.first()
+        assertEquals("vision-model", imageTurn.model)
+        val sentLast = imageTurn.messages.last()
+        assertEquals(AiMessage.ROLE_USER, sentLast.role)
+        assertEquals("data:image/jpeg;base64,QUJD", sentLast.imageDataUrl)
+
+        // 落库的是文字：气泡与历史里都没有 base64。
+        val stored = ai.messages(sessionId).first().first { it.role == AiMessage.ROLE_USER }
+        assertTrue(stored.content.contains("截图"))
+        assertTrue(!stored.content.contains("base64"))
+
+        // 之后的文字对话既不带图，也用回对话模型。
+        ai.send(sessionId, "刚才那笔是什么").toList()
+
+        val textTurn = client.requests.last()
+        assertEquals("text-model", textTurn.model)
+        assertTrue(textTurn.messages.all { it.imageDataUrl == null })
+    }
+
+    @Test
+    fun `截图卡片确认后账单以 ai 来源落库`() = runTest {
+        enableAi()
+        val ai = repository(
+            FakeChatClient(
+                listOf(
+                    listOf(
+                        addBillCall(
+                            """{"amount":32.5,"category":"餐饮","is_income":false,"time":"12:30","note":"瑞幸咖啡"}""",
+                        ),
+                        ChatStreamEvent.Completed,
+                    ),
+                    listOf(ChatStreamEvent.TextDelta("请确认"), ChatStreamEvent.Completed),
+                ),
+            ),
+        )
+        val sessionId = ai.ensureSession()
+
+        ai.sendImage(sessionId, ScreenshotImage(base64 = "QUJD")).toList()
+
+        val assistant = ai.messages(sessionId).first().last { it.role == AiMessage.ROLE_ASSISTANT }
+        assertEquals(1, actionsOf(assistant).size)
+        assertTrue(ai.confirmAction(assistant.id, 0).isSuccess)
+
+        val bill = repo.billsBetween(dayOf(now, zone)).first().single()
+        assertEquals(32.5, bill.amount, 0.0001)
+        assertEquals("瑞幸咖啡", bill.note)
+        assertEquals(Bill.SOURCE_AI, bill.source)
+    }
+
+    @Test
+    fun `一张截图里的多笔交易各生成一张卡片`() = runTest {
+        enableAi()
+        val client = FakeChatClient(
+            listOf(
+                listOf(
+                    ChatStreamEvent.ToolCallDelta(
+                        index = 0,
+                        id = "c0",
+                        name = ToolRegistry.PROPOSE_ADD_BILL,
+                        argumentsFragment = """{"amount":18,"category":"餐饮","is_income":false}""",
+                    ),
+                    ChatStreamEvent.ToolCallDelta(
+                        index = 1,
+                        id = "c1",
+                        name = ToolRegistry.PROPOSE_ADD_BILL,
+                        argumentsFragment = """{"amount":6,"category":"交通","is_income":false}""",
+                    ),
+                    ChatStreamEvent.Completed,
+                ),
+                listOf(ChatStreamEvent.TextDelta("识别到两笔"), ChatStreamEvent.Completed),
+            ),
+        )
+        val ai = repository(client)
+        val sessionId = ai.ensureSession()
+
+        ai.sendImage(sessionId, ScreenshotImage(base64 = "QUJD")).toList()
+
+        val assistant = ai.messages(sessionId).first().last { it.role == AiMessage.ROLE_ASSISTANT }
+        val actions = actionsOf(assistant)
+        assertEquals(listOf(18.0, 6.0), actions.map { it.amount })
+        assertEquals(listOf("餐饮", "交通"), actions.map { it.category })
+    }
+
+    @Test
+    fun `未配置识图模型时回退到对话模型`() = runTest {
+        enableAi()
+        settings.setModel("only-model")
+        val client = FakeChatClient(
+            listOf(listOf(ChatStreamEvent.TextDelta("没认出交易"), ChatStreamEvent.Completed)),
+        )
+        val ai = repository(client)
+        val sessionId = ai.ensureSession()
+
+        ai.sendImage(sessionId, ScreenshotImage(base64 = "QUJD")).toList()
+
+        assertEquals("only-model", client.requests.single().model)
+    }
+
+    @Test
+    fun `未开启 AI 时发送截图直接失败且不写库`() = runTest {
+        val ai = repository(FakeChatClient(emptyList()))
+        val sessionId = ai.ensureSession()
+
+        val events = ai.sendImage(sessionId, ScreenshotImage(base64 = "QUJD")).toList()
+
+        val failed = events.filterIsInstance<ChatEvent.Failed>().single()
+        assertTrue(failed.message.contains("未开启"))
         assertTrue(ai.messages(sessionId).first().isEmpty())
     }
 }
