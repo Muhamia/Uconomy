@@ -29,23 +29,27 @@ import androidx.compose.ui.unit.sp
 
 @Composable
 fun AboutRoute(onMenuClick: () -> Unit) {
-    AboutScreen(onMenuClick = onMenuClick)
+    MarkdownTextScreen(
+        title = "应用介绍",
+        markdown = ABOUT_MARKDOWN,
+        onMenuClick = onMenuClick,
+    )
 }
 
 /**
- * 「应用介绍」页：把随包发布的说明文本渲染成可上下滑动的长文。
+ * 「应用介绍」/「使用说明QA」共用的长文页：把随包发布的说明文本渲染成可上下滑动的长文。
  *
  * 顶栏用抽屉入口（与首页/账单页一致），正文按标题、段落、列表分块排版，
  * 空白与加粗在入栈时就解析好，滚动纯粹是 LazyColumn 的职责。
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun AboutScreen(onMenuClick: () -> Unit) {
-    val blocks = remember { AboutMarkdown.parse(ABOUT_MARKDOWN) }
+internal fun MarkdownTextScreen(title: String, markdown: String, onMenuClick: () -> Unit) {
+    val blocks = remember(markdown) { AboutMarkdown.parse(markdown) }
     Scaffold(
         topBar = {
             TopAppBar(
-                title = { Text("应用介绍") },
+                title = { Text(title) },
                 navigationIcon = {
                     IconButton(onClick = onMenuClick) {
                         Icon(Icons.Default.Menu, contentDescription = "打开导航菜单")

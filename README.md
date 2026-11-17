@@ -310,10 +310,12 @@ app/src/main/java/com/uconomy/
     │   ├── AiSettingsScreen.kt      # 二级页：AI 开关、启动页、漏记提醒、删除截图询问、API 配置、AI 记忆、用量
     │   ├── SettingsComponents.kt    # 开关行 / 跳转行（各级页面共用）
     │   └── SettingsViewModel.kt     # 设置读写 + 提醒重排
-    └── about/                       # 应用介绍：随包发布的说明文本，离线可读
+    └── about/                       # 应用介绍 / 使用说明QA：随包发布的说明文本，离线可读
         ├── AboutContent.kt          # 内嵌的说明正文（三个章节）
         ├── AboutMarkdown.kt         # 简易 Markdown 解析：标题 / 段落 / 列表 / 行内加粗
-        └── AboutScreen.kt           # 长文页：LazyColumn + 抽屉入口
+        ├── AboutScreen.kt           # MarkdownTextScreen（共用长文页）+ AboutRoute，LazyColumn + 抽屉入口
+        ├── FaqContent.kt            # 内嵌的常见问题（自动记账 / AI Agent 两节，共 4 组问答）
+        └── FaqScreen.kt             # FaqRoute：使用说明QA 页，复用同一个长文排版
 
 app/src/test/java/com/uconomy/
 ├── data/local/MigrationTest.kt          # 用真实 v1/v2/v3 库建表后交给 Room 打开
@@ -347,7 +349,7 @@ app/src/test/java/com/uconomy/
 ├── notification/
 │   ├── ReminderPlanTest.kt
 │   └── NotificationScanLogTest.kt
-├── ui/about/AboutMarkdownTest.kt        # 应用介绍的 Markdown 解析
+├── ui/about/AboutMarkdownTest.kt        # 应用介绍 / 使用说明QA 的 Markdown 解析
 ├── ui/bills/BillsViewModelTest.kt       # 账单页搜索（结果/汇总/范围/忽略日历选日）
 ├── ui/common/
 │   ├── MoneyInputTest.kt                # 金额输入过滤
@@ -685,11 +687,11 @@ sealed class UconomyException(message: String) : Exception(message) {
 
 ## 9. 测试
 
-当前 **376 个用例全部通过**（`LedgerRepositoryBillTest` 28 / `LedgerRepositoryCategoryTest` 22 / `NotificationParserTest` 27 /
+当前 **377 个用例全部通过**（`LedgerRepositoryBillTest` 28 / `LedgerRepositoryCategoryTest` 22 / `NotificationParserTest` 27 /
 `LedgerRepositoryIngestTest` 17 / `TimeRangesTest` 15 / `BillValidatorTest` 15 / `ReminderPlanTest` 14 /
 `AutoRecordSettingsTest` 9 / `EmojiIconTest` 8 / `BillSearchTest` 7 / `EditBillViewModelTest` 7 / `MigrationTest` 7 /
 `StatisticsCalculatorTest` 6 / `NotificationScanLogTest` 6 / `LedgerRepositorySearchTest` 5 / `MoneyInputTest` 5 /
-`TextInputTest` 5 / `FormatTest` 5 / `BillsViewModelTest` 5 / `AboutMarkdownTest` 5 / `PendingViewModelTest` 3 / `HomeViewModelTest` 2 /
+`TextInputTest` 5 / `FormatTest` 5 / `BillsViewModelTest` 5 / `AboutMarkdownTest` 6 / `PendingViewModelTest` 3 / `HomeViewModelTest` 2 /
 AI：`ToolExecutorTest` 31 / `AiRepositoryTest` 18 / `SseParserTest` 11 / `ContextBuilderTest` 11 / `AiSettingsTest` 10 /
 `ChatViewModelTest` 9 / `HabitAnalyzerTest` 9 / `MemoryStoreTest` 8 / `CompressorTest` 8 / `SecretStoreTest` 7 /
 `ToolRegistryTest` 7 / `MissedRecordPlannerTest` 7 / `ChatEngineTest` 6 / `ScreenshotDeleterTest` 6 /
@@ -724,7 +726,7 @@ AI：`ToolExecutorTest` 31 / `AiRepositoryTest` 18 / `SseParserTest` 11 / `Conte
 | `LedgerRepositorySearchTest`   | `searchBills` 的区间左闭右开、只返回 `confirmed`（pending 与区间外不出现）、时间倒序、空关键字等价 `billsBetween`、写入后结果自动刷新 |
 | `BillsViewModelTest`           | 输入关键字后列表变搜索结果且汇总同步、清空恢复按月列表、切换搜索范围改变区间、搜索态忽略日历选日、日历选中日期后新增记账默认时间取该日 00:00（未选日期时仍用当前时间） |
 | `PendingViewModelTest`         | 删除只移除目标待归类条目并给出「已删除」提示、重复删除只写错误提示且列表不复现、提示按系统时间计算剩余可见时长（切走再回来不重播） |
-| `AboutMarkdownTest`            | 应用介绍解析：标题 / 段落 / 列表分块、`*` 列表与不带空格的 `#`、硬换行续行并入上一块、行内加粗拆分、内置说明解析成三个章节且不残留标记 |
+| `AboutMarkdownTest`            | 应用介绍解析：标题 / 段落 / 列表分块、`*` 列表与不带空格的 `#`、硬换行续行并入上一块、行内加粗拆分、内置说明解析成三个章节且不残留标记、使用说明QA 解析成两个章节 |
 | `AiSettingsTest`               | 默认值（AI 关、漏记提醒开、启动页首页）、写入后立即可读、跨实例持久化、识图模型留空回退、未知启动页回退、`chatCompletionsUrl` 兼容尾斜杠、空白 `baseUrl` / `model` 回退、token 用量按轮累加、`lastMissedRemindDate` 不进入配置快照 |
 | `SecretStoreTest`              | 保存后原样读回、落盘是密文、掩码只露前三位与后四位、过短 Key 整体隐藏、保存空白等价清除、解不开的密文按未配置处理 |
 | `SseParserTest`                | 文本增量、`[DONE]`、usage 帧、`tool_calls` 按 index 合并（含缺 id、name 拆片）、非法 JSON 不抛异常 |
@@ -932,7 +934,7 @@ A：正常情况下不应该出现——写账工具只会生成卡片，不会�
 
 ## 12. 前端页面（Compose UI）
 
-入口 `MainActivity` → `UconomyApp`（`ModalNavigationDrawer` + `NavHost`），抽屉含首页 / 账单 / 待归类 / **AI 对话（AI 开启时）** / 设置 / 应用介绍；
+入口 `MainActivity` → `UconomyApp`（`ModalNavigationDrawer` + `NavHost`），抽屉含首页 / 账单 / 待归类 / **AI 对话（AI 开启时）** / 设置 / 应用介绍 / 使用说明QA；
 API 配置页与 AI 记忆页从「设置 → AI」进入。
 每页遵循 `Route（收集事件）→ ViewModel（StateFlow + 一次性 Effect）→ Screen（无状态 Composable）`。
 
@@ -953,6 +955,7 @@ API 配置页与 AI 记忆页从「设置 → AI」进入。
 | API 配置 | `ai_config`            | `baseUrl` / `model` / `visionModel`（识图模型，可留空）/ `apiKey`（掩码显示）+ 四个厂商预设 + 测试连接 + 清除 |
 | AI 记忆  | `ai_memory`            | 查看 / 编辑 markdown、字节计数、超 4KB 拒绝保存、清空（二次确认）、撤销上次保存 |
 | 应用介绍 | `about`                | 抽屉入口；把随包发布的说明文本（三个章节：基础功能 / 拓展功能 / 特色）按标题·段落·列表排版成长文，离线可读，不联网、不读数据库 |
+| 使用说明QA | `faq`                | 抽屉入口；用与应用介绍相同的长文排版渲染常见问题（自动记账 / AI Agent 两节、共 4 组问与答，问答各成一段），离线可读，不联网、不读数据库 |
 
 约定：
 

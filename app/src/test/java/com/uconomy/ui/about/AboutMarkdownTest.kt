@@ -91,4 +91,19 @@ class AboutMarkdownTest {
         }
         assertTrue(blocks.last() is AboutBlock.Bullet)
     }
+
+    @Test
+    fun `内置QA说明能完整解析成两个章节`() {
+        val blocks = AboutMarkdown.parse(FAQ_MARKDOWN)
+
+        val headings = blocks.filterIsInstance<AboutBlock.Heading>()
+        assertEquals(listOf("1.自动记账相关", "2.AI Agent相关"), headings.map { it.text })
+        // 两问两答各成一段，加上第二节的两组问答，共 10 段正文。
+        assertEquals(10, blocks.filterIsInstance<AboutBlock.Paragraph>().size)
+        // 渲染后的文本不应再残留 Markdown 标记。
+        blocks.forEach { block ->
+            assertFalse(block.text.startsWith("# "))
+            assertFalse(block.text.contains("**"))
+        }
+    }
 }

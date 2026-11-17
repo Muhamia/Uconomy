@@ -45,6 +45,7 @@ import com.uconomy.data.repository.LedgerRepository
 import com.uconomy.data.settings.AutoRecordSettings
 import com.uconomy.notification.ReminderScheduler
 import com.uconomy.ui.about.AboutRoute
+import com.uconomy.ui.about.FaqRoute
 import com.uconomy.ui.addbill.AddBillRoute
 import com.uconomy.ui.bills.BillsRoute
 import com.uconomy.ui.categories.CategoriesRoute
@@ -98,6 +99,9 @@ object Routes {
     /** 应用介绍：随包发布的说明文本，离线可读。 */
     const val ABOUT = "about"
 
+    /** 使用说明QA：自动记账与 AI 的常见问题，同属随包发布的离线文本。 */
+    const val FAQ = "faq"
+
     const val ARG_IS_INCOME = "isIncome"
     const val ARG_NOTE = "note"
     const val ARG_TIME = "time"
@@ -148,6 +152,7 @@ private fun drawerDestinations(aiEnabled: Boolean): List<DrawerDestination> = bu
     if (aiEnabled) add(DrawerDestination(Routes.CHAT, "AI 对话") { Routes.chat() })
     add(DrawerDestination(Routes.SETTINGS, "设置"))
     add(DrawerDestination(Routes.ABOUT, "应用介绍"))
+    add(DrawerDestination(Routes.FAQ, "使用说明QA"))
 }
 
 /**
@@ -447,6 +452,9 @@ fun UconomyApp(
             }
             composable(Routes.ABOUT) {
                 AboutRoute(onMenuClick = openDrawer)
+            }
+            composable(Routes.FAQ) {
+                FaqRoute(onMenuClick = openDrawer)
             }
             composable(Routes.SETTINGS_AUTO_RECORD) {
                 AutoRecordSettingsRoute(
