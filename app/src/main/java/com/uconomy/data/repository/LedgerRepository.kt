@@ -161,17 +161,24 @@ class LedgerRepository internal constructor(
     // -----------------------------------------------------------------------
 
     /**
-     * 把待归类条目改为已确认并写入分类，可选同时修正金额。
+     * 把待归类条目改为已确认并写入分类，可选同时修正金额与备注。
      *
-     * 为什么金额与分类要在**同一个事务**里改：用户在分类页可能改了金额，
+     * 为什么金额/备注与分类要在**同一个事务**里改：用户在分类页可能改了金额或备注，
      * 若先单独 update 金额、再 confirm 时因为分类被删而失败，账单会停在
      * “金额已被改、但仍未归类”的中间态，用户点取消也回不去了。
      *
      * 幂等：对已确认条目调用不会做任何修改；分类必须存在且收支方向与条目一致。
      *
      * @param amount 为 null 表示沿用原金额；传入时四舍五入到分并校验必须大于 0。
+     * @param note 为 null 表示沿用原备注；传入时整段覆盖（通知导入的账单里它是通知原文），
+     *   长度不得超过 [Bill.NOTE_MAX_LENGTH]。
      */
-    suspend fun confirmBill(id: Long, category: String, amount: Double? = null) {
+    suspend fun confirmBill(
+        id: Long,
+        category: String,
+        amount: Double? = null,
+        note: String? = null,
+    ) {
         database.withTransaction {
             val existing = billDao.byId(id)
                 ?: throw UconomyException.NotFound("账单不存在：id=$id")
@@ -182,6 +189,8 @@ class LedgerRepository internal constructor(
                     "分类「$category」不存在，或与账单的收支方向（isIncome=${existing.isIncome}）不匹配",
                 )
 
+            // 金额与备注合并成一次 update：两者都是同一行上的字段，分开写只会多一次事务内写入。
+            var edited = existing
             if (amount != null) {
                 if (!amount.isFinite()) {
                     throw UconomyException.InvalidArgument("金额必须是有限数字")
@@ -190,9 +199,18 @@ class LedgerRepository internal constructor(
                 if (rounded <= 0.0) {
                     throw UconomyException.InvalidArgument("金额必须大于 0")
                 }
-                if (rounded != existing.amount) {
-                    billDao.update(existing.copy(amount = rounded))
+                edited = edited.copy(amount = rounded)
+            }
+            if (note != null) {
+                if (note.length > Bill.NOTE_MAX_LENGTH) {
+                    throw UconomyException.InvalidArgument(
+                        "备注长度不能超过 ${Bill.NOTE_MAX_LENGTH} 字，实际为 ${note.length}",
+                    )
                 }
+                edited = edited.copy(note = note)
+            }
+            if (edited != existing) {
+                billDao.update(edited)
             }
 
             billDao.confirmPending(

@@ -213,6 +213,75 @@ class LedgerRepositoryBillTest : RepositoryTestBase() {
     }
 
     @Test
+    fun `confirmBill 可同时修改金额与备注`() = runTest {
+        val id = repo.add(
+            bill(
+                amount = 30.0,
+                status = Bill.STATUS_PENDING,
+                category = "",
+                note = "你已成功支付30.00元",
+                source = Bill.SOURCE_NOTIFICATION,
+                externalKey = "n-note",
+            ),
+        )
+
+        repo.confirmBill(id, "交通", amount = 28.5, note = "打车回家")
+
+        val confirmed = repo.billById(id)!!
+        assertEquals(28.5, confirmed.amount, 0.0)
+        assertEquals("打车回家", confirmed.note)
+        assertEquals("交通", confirmed.category)
+        assertEquals(Bill.STATUS_CONFIRMED, confirmed.status)
+    }
+
+    @Test
+    fun `confirmBill 的 note 传 null 时保留原备注`() = runTest {
+        val id = repo.add(
+            bill(
+                status = Bill.STATUS_PENDING,
+                category = "",
+                note = "你已成功支付10.00元",
+                source = Bill.SOURCE_NOTIFICATION,
+                externalKey = "n-keep-note",
+            ),
+        )
+
+        repo.confirmBill(id, "交通")
+
+        assertEquals("你已成功支付10.00元", repo.billById(id)!!.note)
+    }
+
+    @Test
+    fun `confirmBill 的备注超长时抛异常且账单保持原样`() = runTest {
+        val id = repo.add(
+            bill(
+                amount = 30.0,
+                status = Bill.STATUS_PENDING,
+                category = "",
+                note = "通知原文",
+                source = Bill.SOURCE_NOTIFICATION,
+                externalKey = "n-note-too-long",
+            ),
+        )
+
+        assertThrowsSuspend(UconomyException.InvalidArgument::class) {
+            repo.confirmBill(
+                id,
+                "交通",
+                amount = 28.5,
+                note = "字".repeat(Bill.NOTE_MAX_LENGTH + 1),
+            )
+        }
+
+        // 事务内抛异常必须整体回滚：金额、备注、分类、状态都不能留下半截修改。
+        val unchanged = repo.billById(id)!!
+        assertEquals(30.0, unchanged.amount, 0.0)
+        assertEquals("通知原文", unchanged.note)
+        assertEquals(Bill.STATUS_PENDING, unchanged.status)
+        assertEquals("", unchanged.category)
+    }
+
+    @Test
     fun `confirmBill 对已确认条目不生效`() = runTest {
         val id = repo.add(bill(category = "餐饮"))
 

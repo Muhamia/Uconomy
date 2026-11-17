@@ -288,7 +288,7 @@ app/src/main/java/com/uconomy/
     ├── home/                        # 首页：今日/本月汇总、本月分类饼图、7 日趋势、搜索入口、最近账单（筛选/排序）
     ├── bills/                       # 账单：按月切换，列表 / 日历双视图，关键字搜索（本周/本月/本年）
     ├── pending/                     # 待归类：列出待归类账单，跳「去分类」，支持删除与撤销
-    ├── classify/                    # 归类页：选分类 + 可改金额 → confirmBill
+    ├── classify/                    # 归类页：选分类 + 可改金额/备注 → confirmBill
     ├── unrecognized/                # 无法识别：补录 / 忽略（无金额的通知事件）
     ├── addbill/                     # 新增记账：收支切换、分类、金额、时间、备注（支持带参预填）
     ├── editbill/                    # 编辑记账：改分类/金额/时间/备注，可直接删除（账单页、首页条目进入）
@@ -304,12 +304,16 @@ app/src/main/java/com/uconomy/
     │   ├── AiConfigViewModel.kt     # 预设选择 / 测试连接 / 清除 Key
     │   ├── AiMemoryScreen.kt        # AI 记忆页
     │   └── AiMemoryViewModel.kt     # 记忆读写 / 字节计数 / 撤销
-    └── settings/                    # 设置：一级入口页 + 自动记账 / AI 两个二级页
-        ├── SettingsScreen.kt        # 一级页：自动记账 / AI / 分类管理 三个入口
-        ├── AutoRecordSettingsScreen.kt  # 二级页：总开关、通知使用权、通知自检、每日提醒、监听对象
-        ├── AiSettingsScreen.kt      # 二级页：AI 开关、启动页、漏记提醒、删除截图询问、API 配置、AI 记忆、用量
-        ├── SettingsComponents.kt    # 开关行 / 跳转行（各级页面共用）
-        └── SettingsViewModel.kt     # 设置读写 + 提醒重排
+    ├── settings/                    # 设置：一级入口页 + 自动记账 / AI 两个二级页
+    │   ├── SettingsScreen.kt        # 一级页：自动记账 / AI / 分类管理 三个入口
+    │   ├── AutoRecordSettingsScreen.kt  # 二级页：总开关、通知使用权、通知自检、每日提醒、监听对象
+    │   ├── AiSettingsScreen.kt      # 二级页：AI 开关、启动页、漏记提醒、删除截图询问、API 配置、AI 记忆、用量
+    │   ├── SettingsComponents.kt    # 开关行 / 跳转行（各级页面共用）
+    │   └── SettingsViewModel.kt     # 设置读写 + 提醒重排
+    └── about/                       # 应用介绍：随包发布的说明文本，离线可读
+        ├── AboutContent.kt          # 内嵌的说明正文（三个章节）
+        ├── AboutMarkdown.kt         # 简易 Markdown 解析：标题 / 段落 / 列表 / 行内加粗
+        └── AboutScreen.kt           # 长文页：LazyColumn + 抽屉入口
 
 app/src/test/java/com/uconomy/
 ├── data/local/MigrationTest.kt          # 用真实 v1/v2/v3 库建表后交给 Room 打开
@@ -338,10 +342,12 @@ app/src/test/java/com/uconomy/
 │   ├── HabitAnalyzerTest.kt             # 习惯阈值
 │   ├── MissedRecordPlannerTest.kt       # 今天是否提醒
 │   ├── MemoryStoreTest.kt               # 4KB 上限 / 撤销 / 清空
-│   └── CompressorTest.kt                # 摘要生成与失败兜底
+│   ├── CompressorTest.kt                # 摘要生成与失败兜底
+│   └── ChatMessageSerializationTest.kt  # 纯文本 content / 带图 content 数组 / tool_calls 形状
 ├── notification/
 │   ├── ReminderPlanTest.kt
 │   └── NotificationScanLogTest.kt
+├── ui/about/AboutMarkdownTest.kt        # 应用介绍的 Markdown 解析
 ├── ui/bills/BillsViewModelTest.kt       # 账单页搜索（结果/汇总/范围/忽略日历选日）
 ├── ui/common/
 │   ├── MoneyInputTest.kt                # 金额输入过滤
@@ -349,7 +355,9 @@ app/src/test/java/com/uconomy/
 │   └── FormatTest.kt                    # 金额格式化
 ├── ui/editbill/EditBillViewModelTest.kt
 ├── ui/home/HomeViewModelTest.kt
-├── ui/chat/ChatViewModelTest.kt         # 发送状态、卡片确认、Key 状态
+├── ui/chat/
+│   ├── ChatViewModelTest.kt             # 发送状态、卡片确认、Key 状态
+│   └── ScreenshotDeleterTest.kt         # picker Uri → MediaStore Uri 换算
 └── ui/pending/PendingViewModelTest.kt
 
 app/src/main/AndroidManifest.xml      # Application、MainActivity（竖屏）、监听服务、两个 receiver
@@ -410,13 +418,20 @@ fun searchBills(range: Range, keyword: String): Flow<List<Bill>>
 ### 5.4 归类
 
 ```kotlin
-suspend fun confirmBill(id: Long, category: String, amount: Double? = null)
+suspend fun confirmBill(
+    id: Long,
+    category: String,
+    amount: Double? = null,
+    note: String? = null,
+)
 suspend fun revertToPending(id: Long)                    // 撤销归类
 ```
 
 - 只对 `pending` 生效；对已确认条目调用**不做修改**（幂等）；
 - `category` 必须存在，且方向与该条目的 `isIncome` 一致；
 - `amount` 传 `null` 表示沿用原金额，传入时按账单规则重新四舍五入到分并校验 `> 0`（归类页允许改金额）；
+- `note` 传 `null` 表示沿用原备注，传入时**整段覆盖**并校验长度 ≤ 200 字（归类页的备注框预填通知原文，用户可改成自己的备注）；
+- 金额、备注与分类在**同一事务**内写入：任何一项失败都不会留下「金额/备注已改、但仍未归类」的中间态；
 - `revertToPending` 把账单退回 `category = ""`、`status = "pending"`，供待归类页的「撤销」使用；账单不存在时抛 `NotFound`，对已经是 `pending` 的条目幂等。
 
 ### 5.5 分类管理
@@ -670,11 +685,11 @@ sealed class UconomyException(message: String) : Exception(message) {
 
 ## 9. 测试
 
-当前 **368 个用例全部通过**（`LedgerRepositoryBillTest` 25 / `LedgerRepositoryCategoryTest` 22 / `NotificationParserTest` 27 /
+当前 **376 个用例全部通过**（`LedgerRepositoryBillTest` 28 / `LedgerRepositoryCategoryTest` 22 / `NotificationParserTest` 27 /
 `LedgerRepositoryIngestTest` 17 / `TimeRangesTest` 15 / `BillValidatorTest` 15 / `ReminderPlanTest` 14 /
 `AutoRecordSettingsTest` 9 / `EmojiIconTest` 8 / `BillSearchTest` 7 / `EditBillViewModelTest` 7 / `MigrationTest` 7 /
 `StatisticsCalculatorTest` 6 / `NotificationScanLogTest` 6 / `LedgerRepositorySearchTest` 5 / `MoneyInputTest` 5 /
-`TextInputTest` 5 / `FormatTest` 5 / `BillsViewModelTest` 5 / `PendingViewModelTest` 3 / `HomeViewModelTest` 2 /
+`TextInputTest` 5 / `FormatTest` 5 / `BillsViewModelTest` 5 / `AboutMarkdownTest` 5 / `PendingViewModelTest` 3 / `HomeViewModelTest` 2 /
 AI：`ToolExecutorTest` 31 / `AiRepositoryTest` 18 / `SseParserTest` 11 / `ContextBuilderTest` 11 / `AiSettingsTest` 10 /
 `ChatViewModelTest` 9 / `HabitAnalyzerTest` 9 / `MemoryStoreTest` 8 / `CompressorTest` 8 / `SecretStoreTest` 7 /
 `ToolRegistryTest` 7 / `MissedRecordPlannerTest` 7 / `ChatEngineTest` 6 / `ScreenshotDeleterTest` 6 /
@@ -691,7 +706,7 @@ AI：`ToolExecutorTest` 31 / `AiRepositoryTest` 18 / `SseParserTest` 11 / `Conte
 | `TimeRangesTest`               | 周一为周首、跨月/闰年、`pastDays` 长度与参数校验、`Range` 左闭右开、夏令时时区                                    |
 | `BillValidatorTest`            | 金额四舍五入与合法性、时间、备注长度、source/status 取值、分类与状态一致性、通知必须带 key、add/update 的 id 规则 |
 | `StatisticsCalculatorTest`     | 按日/周/月分桶、空桶补 0、桶起点早于 `range.start`、跨年、四舍五入、区间外数据忽略                                |
-| `LedgerRepositoryBillTest`     | 增删改查、`externalKey` 去重、方向匹配、排序与左闭右开、归类幂等、`summary`/`categoryAmount`/`trend`              |
+| `LedgerRepositoryBillTest`     | 增删改查、`externalKey` 去重、方向匹配、排序与左闭右开、归类幂等与归类时改金额/备注（超长回滚）、`summary`/`categoryAmount`/`trend` |
 | `LedgerRepositoryCategoryTest` | 预设分类播种、名称校验（含 emoji 按码点计长）、重名与保留名、定向隔离、预设分类改名/换图标/删除、改名同步账单、删除退回待归类、Flow 自动推送、多码点 emoji 序列（家庭/旗帜/keycap/肤色）可保存、非 emoji 图标被拒 |
 | `EmojiIconTest`                | 图标判定：单个 emoji 与多码点序列通过、`★`/`A`/`汉`/`§` 被拒、多个 emoji 报数量、空白与控制字符清理、区块兜底放行新 emoji、超长 ZWJ 链被拒 |
 | `LedgerRepositoryIngestTest`   | 解析成功建 `pending` 账单、重复通知只建一次、10 分钟窗口、`needs_manual`/`ignored` 分支、补录关联、事件清理、`notification_events` 与账单同事务 |
@@ -709,7 +724,11 @@ AI：`ToolExecutorTest` 31 / `AiRepositoryTest` 18 / `SseParserTest` 11 / `Conte
 | `LedgerRepositorySearchTest`   | `searchBills` 的区间左闭右开、只返回 `confirmed`（pending 与区间外不出现）、时间倒序、空关键字等价 `billsBetween`、写入后结果自动刷新 |
 | `BillsViewModelTest`           | 输入关键字后列表变搜索结果且汇总同步、清空恢复按月列表、切换搜索范围改变区间、搜索态忽略日历选日、日历选中日期后新增记账默认时间取该日 00:00（未选日期时仍用当前时间） |
 | `PendingViewModelTest`         | 删除只移除目标待归类条目并给出「已删除」提示、重复删除只写错误提示且列表不复现、提示按系统时间计算剩余可见时长（切走再回来不重播） |
+| `AboutMarkdownTest`            | 应用介绍解析：标题 / 段落 / 列表分块、`*` 列表与不带空格的 `#`、硬换行续行并入上一块、行内加粗拆分、内置说明解析成三个章节且不残留标记 |
+| `AiSettingsTest`               | 默认值（AI 关、漏记提醒开、启动页首页）、写入后立即可读、跨实例持久化、识图模型留空回退、未知启动页回退、`chatCompletionsUrl` 兼容尾斜杠、空白 `baseUrl` / `model` 回退、token 用量按轮累加、`lastMissedRemindDate` 不进入配置快照 |
+| `SecretStoreTest`              | 保存后原样读回、落盘是密文、掩码只露前三位与后四位、过短 Key 整体隐藏、保存空白等价清除、解不开的密文按未配置处理 |
 | `SseParserTest`                | 文本增量、`[DONE]`、usage 帧、`tool_calls` 按 index 合并（含缺 id、name 拆片）、非法 JSON 不抛异常 |
+| `ToolRegistryTest`             | 恰好 11 个工具且名称唯一、写工具都以 `propose_` 开头、每个工具的 schema 有类型与描述、`required` 都出现在 `properties` 里、trend 粒度是受限枚举、日期字段描述统一写 `YYYY-MM-DD` |
 | `ToolExecutorTest`             | 读工具查真实库、写工具只产出卡片不落库、分类/金额/备注/日期校验、错误转 tool 结果 |
 | `ContextBuilderTest`           | system prompt 内容、记忆与摘要注入、只保留最近 10 条、裁剪不切断工具往返、半截记录整段丢弃、截图只挂在最后一条用户消息上且纯文本不注入截图规则 |
 | `ChatEngineTest`               | 纯文本完成、工具往返三段消息、工具报错回给模型、5 轮上限、流式失败、只有卡片时补提示 |
@@ -913,7 +932,7 @@ A：正常情况下不应该出现——写账工具只会生成卡片，不会�
 
 ## 12. 前端页面（Compose UI）
 
-入口 `MainActivity` → `UconomyApp`（`ModalNavigationDrawer` + `NavHost`），抽屉含首页 / 账单 / 待归类 / **AI 对话（AI 开启时）** / 设置；
+入口 `MainActivity` → `UconomyApp`（`ModalNavigationDrawer` + `NavHost`），抽屉含首页 / 账单 / 待归类 / **AI 对话（AI 开启时）** / 设置 / 应用介绍；
 API 配置页与 AI 记忆页从「设置 → AI」进入。
 每页遵循 `Route（收集事件）→ ViewModel（StateFlow + 一次性 Effect）→ Screen（无状态 Composable）`。
 
@@ -922,7 +941,7 @@ API 配置页与 AI 记忆页从「设置 → AI」进入。
 | 首页     | `home`                 | 顶栏右上角 ＋ 进入新增记账（无悬浮按钮）、今日/本月收、支、结余卡片（上半今日、下半本月）、本月分类饼图（标题行右侧显示本月结余）、近 7 天支出趋势、点击饼图/折线图放大（折线图可切收入/支出、每个点显示金额）、搜索入口（点击跳账单页并自动聚焦搜索框）、全部/收入/支出筛选、按时间/金额排序、本月最近 20 条账单；点击账单直接进入编辑页 |
 | 账单     | `bills?focusSearch=`   | 顶栏右上角 ＋ 进入新增记账；月份切换与月度汇总、搜索栏（金额/日期/备注/分类，右侧可选本周/本月/本年，默认本月）、列表/日历双视图、日历支出圆点、点选日期筛选、列表按天分组并显示当日收支小计；搜索时列表平铺、汇总改为结果合计并隐藏月份与日历；点击账单直接进入编辑页 |
 | 待归类   | `pending`              | 列出 `pending` 账单（🕓「未归类」、备注/时间、金额、通知来源应用），点「去分类」进归类页；每行右侧「删除」（红色）二次确认后 `delete(id)`，用于丢弃误读取的条目，成功后弹「已删除」提示（3 秒自动消失）；归类成功后弹带「撤销」的 Snackbar（`revertToPending`）；右上角「无法识别」进事件页 |
-| 归类     | `classify?billId=`     | 按方向给出候选分类、可改金额，确定后 `confirmBill(id, category, amount)`；取消返回，不改数据 |
+| 归类     | `classify?billId=`     | 按方向给出候选分类、可改金额与备注（备注预填通知原文），确定后 `confirmBill(id, category, amount, note)`；取消返回，不改数据 |
 | 无法识别 | `unrecognized`         | 列出 `needs_manual` 事件；「补录」带原文/时间跳新增记账页，保存后 `linkEventToBill`；「忽略」需二次确认（`ignoreEvent`） |
 | 新增记账 | `add_bill?note=&time=&eventId=` | 支出/收入切换、分类网格（含「＋自定义」）、自定义分类回填、金额输入过滤、系统日期+时间选择、备注单行 ≤200 字；可带参预填（补录流程用） |
 | 编辑记账 | `edit_bill?billId=`     | 从账单页列表/日历或首页「最近账单」点击条目直接进入：支出/收入切换（切换清空分类）、分类网格、金额、时间、备注；左下角「删除」二次确认、右下角「确定」；保存/删除后返回，列表由 Flow 自动刷新 |
@@ -933,6 +952,7 @@ API 配置页与 AI 记忆页从「设置 → AI」进入。
 | AI 对话  | `chat?prompt=`         | 多会话（右侧抽屉，可新建/重命名/删除）、流式回答、工具调用链（可展开看参数与结果）、待确认卡片（编辑 / 确认 / 忽略 / 删除二次确认）、顶栏压缩与新会话；输入栏「截图」从相册选支付截图交给识图模型（多笔各出一张卡片，截图不入库），发送后询问是否删除原图；点击漏记通知进来会带一句预填提问并自动发送 |
 | API 配置 | `ai_config`            | `baseUrl` / `model` / `visionModel`（识图模型，可留空）/ `apiKey`（掩码显示）+ 四个厂商预设 + 测试连接 + 清除 |
 | AI 记忆  | `ai_memory`            | 查看 / 编辑 markdown、字节计数、超 4KB 拒绝保存、清空（二次确认）、撤销上次保存 |
+| 应用介绍 | `about`                | 抽屉入口；把随包发布的说明文本（三个章节：基础功能 / 拓展功能 / 特色）按标题·段落·列表排版成长文，离线可读，不联网、不读数据库 |
 
 约定：
 
@@ -1042,10 +1062,10 @@ bills(pending) → 待归类页 / 抽屉角标 / 每日提醒计数
 ```
 待归类页 pendingBills() ──点「去分类」──▶ classify?billId=N
         │                                   │
-        │                     ClassifyViewModel.loadBill() → bill + 候选分类
-        │                                   │ 用户选分类 / 改金额
+        │                     ClassifyViewModel.loadBill() → bill + 候选分类（备注预填 bill.note）
+        │                                   │ 用户选分类 / 改金额与备注
         │                                   ▼
-        │                    repository.confirmBill(id, category, amount)
+        │                    repository.confirmBill(id, category, amount, note)
         ▼                                   │
     回到待归类页 ◀── ClassifyEffect.Classified ──┘
         │  写入 nav 结果 → Snackbar「已归类到 X」+ 撤销
@@ -1061,9 +1081,9 @@ repository.revertToPending(id)   ← 点撤销
 | 函数 | 位置 / 作用 |
 | --- | --- |
 | `LedgerRepository.pendingBills()` | 列表数据源，只返回 `status = pending`，`time` 倒序 |
-| `ClassifyViewModel.loadBill()` | 读 `billById` + 按 `isIncome` 拉候选分类；账单不存在或已不是 `pending` 时置 `missing = true`（页面提示已被处理），分类改名/删除时会自动清掉失效的选中项 |
-| `ClassifyViewModel.confirm()` | 校验金额文本 → 调 `confirmBill`；失败写入 `errorMessage`（页面 Snackbar 提示），成功发 `Classified` |
-| `LedgerRepository.confirmBill(id, category, amount)` | `amount` 为 null 沿用原值；只对 `pending` 生效（幂等） |
+| `ClassifyViewModel.loadBill()` | 读 `billById` + 按 `isIncome` 拉候选分类，备注用 `bill.note`（通知原文）预填；账单不存在或已不是 `pending` 时置 `missing = true`（页面提示已被处理），分类改名/删除时会自动清掉失效的选中项 |
+| `ClassifyViewModel.confirm()` | 校验金额文本 → 调 `confirmBill`（备注原样提交，用户没改就是通知原文）；失败写入 `errorMessage`（页面 Snackbar 提示），成功发 `Classified` |
+| `LedgerRepository.confirmBill(id, category, amount, note)` | `amount` / `note` 为 null 时沿用原值；备注超过 200 字抛 `InvalidArgument`；金额、备注与分类在同一事务内写入；只对 `pending` 生效（幂等） |
 | `PendingEvent.Classified` | 接收导航结果，弹带「撤销」的 Snackbar；`PendingEvent.UndoRequested` 转调 `revertToPending` |
 | `LedgerRepository.revertToPending(id)` | 撤销：清空分类、状态退回 `pending` |
 | `PendingEvent.DeleteRequested` | 丢弃误读取的待归类条目：页面先弹二次确认（复用编辑页的删除确认样式），确认后转调 `delete`，成功写 `infoMessage = "已删除"` |

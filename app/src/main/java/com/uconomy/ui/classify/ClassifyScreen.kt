@@ -22,6 +22,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedCard
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
@@ -37,6 +38,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
+import com.uconomy.data.model.Bill
 import com.uconomy.data.repository.LedgerRepository
 import com.uconomy.ui.common.showTransientMessage
 import com.uconomy.ui.common.CategoryPicker
@@ -197,6 +199,16 @@ fun ClassifyScreen(
                 } else {
                     "可修改为实际成交金额"
                 },
+            )
+
+            // 备注预填通知原文，用户可以整段改成自己的备注；确认时原样写回 bills.note。
+            OutlinedTextField(
+                value = state.note,
+                onValueChange = { onEvent(ClassifyEvent.NoteChanged(it)) },
+                modifier = Modifier.fillMaxWidth(),
+                label = { Text("备注（可选）") },
+                supportingText = { Text("${state.note.length}/${Bill.NOTE_MAX_LENGTH}") },
+                singleLine = true,
             )
 
             Row(

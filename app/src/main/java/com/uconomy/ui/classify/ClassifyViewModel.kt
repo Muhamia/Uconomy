@@ -26,6 +26,11 @@ data class ClassifyUiState(
     val categories: List<Category> = emptyList(),
     val selectedCategory: String? = null,
     val amountText: String = "",
+    /**
+     * 备注：初始值是通知原文（通知导入的账单把它存在 `Bill.note` 里），
+     * 用户可以整段改写成自己的备注，确认时原样写回。
+     */
+    val note: String = "",
     val isLoading: Boolean = true,
     val isSaving: Boolean = false,
     /** 账单不存在或已经不是待归类状态：页面只展示提示，不允许再确认。 */
@@ -42,6 +47,7 @@ data class ClassifyUiState(
 sealed interface ClassifyEvent {
     data class CategorySelected(val name: String) : ClassifyEvent
     data class AmountChanged(val text: String) : ClassifyEvent
+    data class NoteChanged(val note: String) : ClassifyEvent
     data object ConfirmClicked : ClassifyEvent
     data object ErrorShown : ClassifyEvent
 }
@@ -54,8 +60,9 @@ sealed interface ClassifyEffect {
  * 归类页：把一条待归类账单归到分类上。
  *
  * 与「新增记账」的区别：
- * - 收支方向、时间、来源、原文都是**只读**的，来自通知，用户改这些等于伪造记录；
- * - 金额允许修改，因为通知偶尔会把「余额」「优惠前金额」写进正文，真实成交价需要人工确认；
+ * - 收支方向、时间、来源都是**只读**的，来自通知，用户改这些等于伪造记录；
+ * - 金额与备注允许修改：通知偶尔会把「余额」「优惠前金额」写进正文，真实成交价需要人工确认；
+ *   备注字段本身就是通知原文，用户可以直接在上面改写或清空；
  * - 不提供“自定义分类”的自动回填：分类页只是临时页面，返回后分类网格会因 Flow 刷新而出现新分类。
  */
 class ClassifyViewModel(
@@ -89,6 +96,10 @@ class ClassifyViewModel(
                 it.copy(amountText = sanitizeMoneyInput(event.text))
             }
 
+            is ClassifyEvent.NoteChanged -> _uiState.update {
+                it.copy(note = event.note.take(Bill.NOTE_MAX_LENGTH))
+            }
+
             ClassifyEvent.ConfirmClicked -> confirm()
             ClassifyEvent.ErrorShown -> _uiState.update { it.copy(errorMessage = null) }
         }
@@ -106,6 +117,7 @@ class ClassifyViewModel(
                 it.copy(
                     bill = bill,
                     amountText = formatMoneyForInput(bill.amount),
+                    note = bill.note.take(Bill.NOTE_MAX_LENGTH),
                     isLoading = false,
                 )
             }
@@ -134,7 +146,7 @@ class ClassifyViewModel(
         viewModelScope.launch {
             _uiState.update { it.copy(isSaving = true, errorMessage = null) }
             try {
-                repository.confirmBill(bill.id, category, amount)
+                repository.confirmBill(bill.id, category, amount, note = state.note)
                 _effects.send(ClassifyEffect.Classified(bill.id, category))
             } catch (cancelled: CancellationException) {
                 throw cancelled
