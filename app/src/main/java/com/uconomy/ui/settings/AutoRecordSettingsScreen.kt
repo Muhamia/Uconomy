@@ -272,11 +272,11 @@ fun AutoRecordSettingsScreen(
                         modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
                     )
                     // 这条说明直接影响用户对“为什么没记上”的判断，必须写在界面上而不是只放文档里：
-                    // 微信/支付宝在后台时才会把支付结果发到通知栏，在前台支付时通常没有系统通知，
-                    // 通知监听拿不到这种场景，只能手动记账。
+                    // 前台支付同样会产生系统通知（实测），所以“没记上”要先确认通知是否到达，
+                    // 而不是假设前台付款不会通知。
                     Text(
-                        text = "微信/支付宝在前台支付时通常不会弹系统通知，这种交易需要在账单页手动记录。" +
-                            "数字没有变化说明通知没到达，可检查上方「通知使用权」是否已开启。",
+                        text = "前台支付同样会产生系统通知，能否记账只取决于通知有没有到达。" +
+                            "数字没有变化时，先确认上方「通知使用权」已开启、应用未被系统限制。",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),

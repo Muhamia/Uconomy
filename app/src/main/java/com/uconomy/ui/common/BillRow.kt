@@ -74,7 +74,7 @@ fun BillRow(
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f, fill = false),
                 )
-                // 自动录入（通知或读屏）的条目要能一眼看出钱是从哪个 App 出来的；
+                // 自动录入的条目（通知来源，以及历史数据里的 accessibility）要能一眼看出钱是从哪个 App 出来的；
                 // 老数据没有 appSource 时退回原来的「通知导入」。
                 if (bill.source == Bill.SOURCE_NOTIFICATION ||
                     bill.source == Bill.SOURCE_ACCESSIBILITY
