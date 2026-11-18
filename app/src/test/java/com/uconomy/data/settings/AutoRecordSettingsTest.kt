@@ -34,6 +34,7 @@ class AutoRecordSettingsTest {
 
         assertFalse(config.enabled)
         assertTrue(config.remindEnabled)
+        assertTrue(config.notifyEnabled)
         assertEquals(20, config.remindHour)
         assertEquals(0, config.remindMinute)
         assertTrue(config.watchWechat)
@@ -47,13 +48,16 @@ class AutoRecordSettingsTest {
         settings.setEnabled(true)
         settings.setRemindTime(9, 30)
         settings.setWatchAlipay(false)
+        settings.setNotifyEnabled(false)
 
         assertTrue(settings.current.enabled)
         assertEquals(9 * 60 + 30, settings.current.remindMinuteOfDay)
         assertFalse(settings.current.watchAlipay)
+        assertFalse(settings.current.notifyEnabled)
         // 新实例（模拟进程重启）读到同一份文件。
         assertTrue(AutoRecordSettings(context).current.enabled)
         assertEquals(570, AutoRecordSettings(context).current.remindMinuteOfDay)
+        assertFalse(AutoRecordSettings(context).current.notifyEnabled)
     }
 
     @Test

@@ -218,6 +218,16 @@ class ChatViewModel(
         refreshKeyState()
     }
 
+    /**
+     * 供卡片编辑表单新建分类。
+     *
+     * 设计成 suspend 而不是事件：对话框需要「成功就选中、失败就内联报错」的一次性结果，
+     * 走事件还得把结果塞回 UiState 再关联到是哪张卡片的对话框，反而更绕。
+     * 分类列表本身由 Room Flow 自动刷新，创建成功后不需要手动 reload。
+     */
+    suspend fun createCategory(name: String, emoji: String, isIncome: Boolean): Result<String> =
+        aiRepository.addCategory(name, isIncome, emoji)
+
     fun onEvent(event: ChatUiEvent) {
         when (event) {
             is ChatUiEvent.Send -> send(event.text)

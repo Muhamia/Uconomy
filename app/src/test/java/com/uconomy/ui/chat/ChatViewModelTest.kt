@@ -313,4 +313,15 @@ class ChatViewModelTest {
         assertFalse(viewModel.uiState.value.hasApiKey)
         assertTrue(viewModel.uiState.value.needsSetup)
     }
+
+    @Test
+    fun `卡片编辑新建分类按传入的收支方向保存`() = runBlocking {
+        createViewModel(FakeChatClient(emptyList()))
+
+        val created = viewModel.createCategory("宠物", "🐱", isIncome = true)
+
+        assertEquals("宠物", created.getOrNull())
+        assertTrue(repository.categories(isIncome = true).first().any { it.name == "宠物" })
+        assertFalse(repository.categories(isIncome = false).first().any { it.name == "宠物" })
+    }
 }

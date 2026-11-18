@@ -554,4 +554,52 @@ class AiRepositoryTest : RepositoryTestBase() {
         assertTrue(failed.message.contains("未开启"))
         assertTrue(ai.messages(sessionId).first().isEmpty())
     }
+
+    @Test
+    fun `卡片编辑时新建的自定义分类可以直接用于确认`() = runTest {
+        enableAi()
+        val ai = repository(
+            FakeChatClient(
+                listOf(
+                    listOf(
+                        addBillCall("""{"amount":20,"category":"餐饮","is_income":false}"""),
+                        ChatStreamEvent.Completed,
+                    ),
+                    listOf(ChatStreamEvent.TextDelta("请确认"), ChatStreamEvent.Completed),
+                ),
+            ),
+        )
+        val sessionId = ai.ensureSession()
+        ai.send(sessionId, "买猫粮 20").toList()
+        val assistant = ai.messages(sessionId).first()
+            .last { it.role == AiMessage.ROLE_ASSISTANT }
+        val action = actionsOf(assistant).single()
+
+        // 卡片编辑里新建分类：与分类管理页走同一个 addCategory。
+        val created = ai.addCategory("宠物", isIncome = false, emoji = "🐱")
+
+        assertTrue(created.isSuccess)
+        assertEquals("宠物", created.getOrNull())
+        assertTrue(ai.categories(isIncome = false).first().any { it.name == "宠物" })
+
+        assertTrue(ai.updateAction(assistant.id, 0, action.copy(category = "宠物")).isSuccess)
+        assertTrue(ai.confirmAction(assistant.id, 0).isSuccess)
+
+        val bills = repo.billsBetween(dayOf(now, zone)).first()
+        assertEquals("宠物", bills.single().category)
+    }
+
+    @Test
+    fun `新建分类的非法输入以失败结果返回`() = runTest {
+        val ai = repository(FakeChatClient(emptyList()))
+
+        // 同方向重名：预设「餐饮」已存在（名字首尾空格会先被 trim）。
+        val duplicated = ai.addCategory(" 餐饮 ", isIncome = false, emoji = "🐱")
+        assertTrue(duplicated.isFailure)
+        assertTrue(duplicated.exceptionOrNull()?.message.orEmpty().contains("已存在"))
+
+        // 图标必须是单个 emoji。
+        val badEmoji = ai.addCategory("宠物", isIncome = false, emoji = "A")
+        assertTrue(badEmoji.isFailure)
+    }
 }

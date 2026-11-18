@@ -18,6 +18,12 @@ data class AutoRecordConfig(
     val enabled: Boolean = false,
     /** 晚间提醒开关；关掉后不再发提醒通知。 */
     val remindEnabled: Boolean = true,
+    /**
+     * 记账通知开关：自动生成一笔待归类账单时是否再发一条通知。
+     *
+     * 它只控制通知，不参与 [watches]：关掉后账单照常生成，只是不再打扰用户。
+     */
+    val notifyEnabled: Boolean = true,
     /** 提醒时间（本地时区的时/分），默认 20:00。 */
     val remindHour: Int = DEFAULT_REMIND_HOUR,
     val remindMinute: Int = DEFAULT_REMIND_MINUTE,
@@ -79,6 +85,8 @@ class AutoRecordSettings(context: Context) {
 
     fun setRemindEnabled(value: Boolean) = update { putBoolean(KEY_REMIND_ENABLED, value) }
 
+    fun setNotifyEnabled(value: Boolean) = update { putBoolean(KEY_NOTIFY_ENABLED, value) }
+
     /** 时间由系统 TimePicker 提供，这里只做边界保护，防止越界值写坏闹钟计算。 */
     fun setRemindTime(hour: Int, minute: Int) {
         require(hour in 0..23) { "小时必须在 0–23 之间，实际为 $hour" }
@@ -114,6 +122,7 @@ class AutoRecordSettings(context: Context) {
     private fun readFromPrefs(): AutoRecordConfig = AutoRecordConfig(
         enabled = prefs.getBoolean(KEY_ENABLED, false),
         remindEnabled = prefs.getBoolean(KEY_REMIND_ENABLED, true),
+        notifyEnabled = prefs.getBoolean(KEY_NOTIFY_ENABLED, true),
         remindHour = prefs.getInt(KEY_REMIND_HOUR, AutoRecordConfig.DEFAULT_REMIND_HOUR),
         remindMinute = prefs.getInt(KEY_REMIND_MINUTE, AutoRecordConfig.DEFAULT_REMIND_MINUTE),
         watchWechat = prefs.getBoolean(KEY_WATCH_WECHAT, true),
@@ -125,6 +134,7 @@ class AutoRecordSettings(context: Context) {
 
         const val KEY_ENABLED = "enabled"
         const val KEY_REMIND_ENABLED = "remind_enabled"
+        const val KEY_NOTIFY_ENABLED = "notify_enabled"
         const val KEY_REMIND_HOUR = "remind_hour"
         const val KEY_REMIND_MINUTE = "remind_minute"
         const val KEY_WATCH_WECHAT = "watch_wechat"

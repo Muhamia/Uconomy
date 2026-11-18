@@ -194,6 +194,7 @@ fun ChatRoute(
                     state = state,
                     snackbarHostState = snackbarHostState,
                     onEvent = viewModel::onEvent,
+                    onCreateCategory = viewModel::createCategory,
                     onMenuClick = onMenuClick,
                     onOpenSessions = { scope.launch { drawerState.open() } },
                     onBack = onBack,
@@ -209,6 +210,8 @@ private fun ChatScreen(
     state: ChatUiState,
     snackbarHostState: SnackbarHostState,
     onEvent: (ChatUiEvent) -> Unit,
+    /** 卡片编辑里新建分类；dialog 需要一次性结果，所以用 suspend 而不是事件。 */
+    onCreateCategory: suspend (name: String, emoji: String, isIncome: Boolean) -> Result<String>,
     onMenuClick: () -> Unit,
     onOpenSessions: () -> Unit,
     onBack: (() -> Unit)?,
@@ -464,6 +467,9 @@ private fun ChatScreen(
                 onSave = { updated ->
                     onEvent(ChatUiEvent.UpdateAction(messageId, index, updated))
                     editing = null
+                },
+                onCreateCategory = { name, emoji ->
+                    onCreateCategory(name, emoji, action.isIncome == true)
                 },
             )
         } else {

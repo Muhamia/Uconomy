@@ -99,6 +99,25 @@ class AiRepository(
     fun categories(isIncome: Boolean): Flow<List<com.uconomy.data.model.Category>> =
         ledger.categories(isIncome)
 
+    /**
+     * 卡片编辑时新建分类。
+     *
+     * 校验（名称长度/重名/保留名/图标合法性）全部由 [LedgerRepository.addCategory] 负责，
+     * 这里只把可预期错误转成 `Result.failure`，让对话框内联展示，
+     * 避免 UI 侧再写一套规则导致「卡片能建、分类页拒绝」。
+     *
+     * @return 规范化后的分类名（已去首尾空格），成功时由调用方直接选中。
+     */
+    suspend fun addCategory(name: String, isIncome: Boolean, emoji: String): Result<String> =
+        try {
+            ledger.addCategory(name, isIncome, emoji)
+            Result.success(name.trim())
+        } catch (e: UconomyException) {
+            Result.failure(e)
+        } catch (e: Exception) {
+            Result.failure(IllegalStateException("创建分类失败：${e.message ?: "未知错误"}", e))
+        }
+
     suspend fun renameSession(sessionId: Long, title: String) {
         val cleaned = title.trim()
         if (cleaned.isEmpty()) return

@@ -7,6 +7,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
@@ -19,9 +20,11 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
@@ -30,9 +33,11 @@ import com.uconomy.data.model.Bill
 import com.uconomy.data.model.Category
 import com.uconomy.data.model.Money
 import com.uconomy.data.model.PendingAction
+import com.uconomy.ui.common.CategoryCreateDialog
 import com.uconomy.ui.common.CategoryPicker
 import com.uconomy.ui.common.MoneyInput
 import com.uconomy.ui.common.pickDateTime
+import kotlinx.coroutines.launch
 import java.util.Locale
 
 /**
@@ -51,23 +56,46 @@ fun ActionEditSheet(
     categories: List<Category>,
     onDismiss: () -> Unit,
     onSave: (PendingAction) -> Unit,
+    /** 新建分类：成功返回规范化名称（用于直接选中），失败原因显示在对话框里。 */
+    onCreateCategory: suspend (name: String, emoji: String) -> Result<String>,
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val gridState = rememberLazyGridState()
     val context = LocalContext.current
+    val scope = rememberCoroutineScope()
 
     var amountText by remember {
         mutableStateOf(action.amount?.let { String.format(Locale.US, "%.2f", it) }.orEmpty())
     }
-    // 原分类可能已被用户在分类管理里删掉，此时不能静默保留。
-    var category by remember {
-        mutableStateOf(action.category?.takeIf { name -> categories.any { it.name == name } })
-    }
+    // 保留原值，是否「已不存在」改为下面派生判断：打开表单时分类列表可能还没加载完，
+    // 此时不能误报并把选中项清空。
+    var category by remember { mutableStateOf(action.category) }
+    // 刚创建的分类：Flow 刷新前它还不在 categories 里，先豁免「已不存在」判断，避免闪一下错误。
+    var createdCategory by remember { mutableStateOf<String?>(null) }
     var time by remember { mutableStateOf(action.time ?: System.currentTimeMillis()) }
     var note by remember { mutableStateOf(action.note) }
 
+    var showCreateDialog by remember { mutableStateOf(false) }
+    var createError by remember { mutableStateOf<String?>(null) }
+    var creating by remember { mutableStateOf(false) }
+
     val amount = amountText.toDoubleOrNull()
+    val categoryMissing = category != null && category != createdCategory &&
+        categories.isNotEmpty() && categories.none { it.name == category }
     val valid = amount != null && amount > 0.0 && category != null &&
-        note.length <= Bill.NOTE_MAX_LENGTH
+        !categoryMissing && note.length <= Bill.NOTE_MAX_LENGTH
+
+    // 新分类追加在网格末尾，默认视口看不到；Flow 刷新出该项后滚过去，
+    // 用户才能看到「已经选中」而不以为新建没生效。
+    LaunchedEffect(categories, createdCategory) {
+        val created = createdCategory ?: return@LaunchedEffect
+        val index = categories.indexOfFirst { it.name == created }
+        if (index >= 0) {
+            gridState.animateScrollToItem(index)
+            // 列表已包含新分类，之后按常规规则判断是否「已不存在」。
+            createdCategory = null
+        }
+    }
 
     ModalBottomSheet(onDismissRequest = onDismiss, sheetState = sheetState) {
         Column(
@@ -96,7 +124,7 @@ fun ActionEditSheet(
             )
 
             Text("分类", style = MaterialTheme.typography.titleSmall)
-            if (action.category != null && category == null) {
+            if (categoryMissing) {
                 Text(
                     text = "原分类「${action.category}」已不存在，请重新选择",
                     style = MaterialTheme.typography.bodySmall,
@@ -107,8 +135,12 @@ fun ActionEditSheet(
                 categories = categories,
                 selectedName = category,
                 onSelect = { category = it },
-                onAddCustom = null,
+                onAddCustom = {
+                    createError = null
+                    showCreateDialog = true
+                },
                 modifier = Modifier.height(CATEGORY_GRID_HEIGHT),
+                gridState = gridState,
             )
 
             Text("时间", style = MaterialTheme.typography.titleSmall)
@@ -155,6 +187,32 @@ fun ActionEditSheet(
                 ) { Text("保存") }
             }
         }
+    }
+
+    // 与分类管理页共用同一个表单：名称/emoji 的校验口径只有一处。
+    // 创建成功后网格会因 Room Flow 自动刷新，这里只需把选中项切到新分类。
+    if (showCreateDialog) {
+        CategoryCreateDialog(
+            isIncome = action.isIncome == true,
+            errorMessage = createError,
+            onDismiss = { if (!creating) showCreateDialog = false },
+            onConfirm = { name, emoji ->
+                if (!creating) {
+                    creating = true
+                    createError = null
+                    scope.launch {
+                        onCreateCategory(name, emoji)
+                            .onSuccess { createdName ->
+                                createdCategory = createdName
+                                category = createdName
+                                showCreateDialog = false
+                            }
+                            .onFailure { createError = it.message ?: "创建分类失败" }
+                        creating = false
+                    }
+                }
+            },
+        )
     }
 }
 

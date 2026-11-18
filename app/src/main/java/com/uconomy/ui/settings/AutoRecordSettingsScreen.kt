@@ -200,6 +200,18 @@ fun AutoRecordSettingsScreen(
                     )
                     HorizontalDivider()
                 }
+                item(key = "auto_record_notify") {
+                    SettingsSwitchRow(
+                        title = "记账通知",
+                        supporting = "自动生成待归类账单时发一条通知，点开可直接去归类",
+                        checked = config.notifyEnabled,
+                        onCheckedChange = { enabled ->
+                            onEvent(SettingsEvent.AutoRecordNotifyChanged(enabled))
+                            // 13+ 没有通知权限时系统会静默丢弃，开关打开时顺手申请。
+                            if (enabled) requestNotificationPermissionIfNeeded()
+                        },
+                    )
+                }
                 item(key = "remind_enabled") {
                     SettingsSwitchRow(
                         title = "每日提醒",

@@ -14,6 +14,7 @@ import com.uconomy.data.local.UconomyDatabase
 import com.uconomy.data.repository.LedgerRepository
 import com.uconomy.data.settings.AutoRecordSettings
 import com.uconomy.notification.AiMissedRecordWorker
+import com.uconomy.notification.AutoRecordNotifier
 import com.uconomy.notification.DailyReminderRunner
 import com.uconomy.notification.ReminderNotifier
 import com.uconomy.notification.ReminderScheduler
@@ -61,6 +62,9 @@ class AppContainer(context: Context) {
      * 所以这些也必须是单例，避免每次广播都新建一份。
      */
     val reminderNotifier: ReminderNotifier by lazy { ReminderNotifier(applicationContext) }
+
+    /** 自动记账成功后的即时通知：逐笔一条，与每日提醒的汇总通知互不覆盖。 */
+    val autoRecordNotifier: AutoRecordNotifier by lazy { AutoRecordNotifier(applicationContext) }
 
     val reminderScheduler: ReminderScheduler by lazy {
         ReminderScheduler(applicationContext, autoRecordSettings) {

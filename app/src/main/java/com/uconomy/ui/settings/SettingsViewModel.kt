@@ -39,6 +39,7 @@ data class SettingsUiState(
 sealed interface SettingsEvent {
     data class AutoRecordEnabledChanged(val enabled: Boolean) : SettingsEvent
     data class RemindEnabledChanged(val enabled: Boolean) : SettingsEvent
+    data class AutoRecordNotifyChanged(val enabled: Boolean) : SettingsEvent
     data class RemindTimeChanged(val hour: Int, val minute: Int) : SettingsEvent
     data class WatchWechatChanged(val enabled: Boolean) : SettingsEvent
     data class WatchAlipayChanged(val enabled: Boolean) : SettingsEvent
@@ -103,6 +104,10 @@ class SettingsViewModel(
                 autoRecordSettings.setRemindEnabled(event.enabled)
                 reminderScheduler.reschedule()
             }
+
+            // 记账通知只影响发不发通知，与入库和闹钟都无关。
+            is SettingsEvent.AutoRecordNotifyChanged ->
+                autoRecordSettings.setNotifyEnabled(event.enabled)
 
             is SettingsEvent.RemindTimeChanged -> {
                 autoRecordSettings.setRemindTime(event.hour, event.minute)
