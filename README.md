@@ -1,4 +1,4 @@
-﻿# Uconomy · 记账 App（Compose 前端 + Room 后端）
+# Uconomy · 记账 App（Compose 前端 + Room 后端）
 
 > 本仓库是一个**本地优先**的记账 App（可选 AI 对话）：`data/` 是数据层（Room + Repository + Flow），`ui/` 是 Compose 前端。
 > 严格遵循 Android 官方 [应用架构指南](https://developer.android.google.cn/topic/architecture?hl=zh-cn)：
@@ -46,7 +46,7 @@
 | 区间查询         | 周 / 月 / 年 / 任意区间 / 某一天，全部 `Flow` 自动刷新   |
 | 关键字搜索       | 金额 / 日期 / 备注 / 分类，范围可选本周 / 本月 / 本年（默认本月），结果随数据变化自动刷新 |
 | 统计             | 首页展示收支合计与结余、饼图分类占比、折线图趋势（自动补齐空桶）；图表可点击放大，折线图每个点显示金额 |
-| 通知自动记账     | 读取微信/支付宝支付通知 → 生成「待归类」账单（含前台支付）；解析不出金额的落「无法识别」；每生成一笔发一条「已生成一笔自动记账」通知 |
+| 通知自动记账     | 读取微信/支付宝支付通知 → 生成「待归类」账单（含前台支付）；解析不出金额的落「无法识别」；每生成一笔延迟 1 秒发一条「已生成一笔自动记账」通知 |
 | 每日归类提醒     | 到点若有待归类账单则发一条汇总通知，点击直达待归类页     |
 | AI 对话（可选）  | 抽屉「AI 对话」：自然语言记账（先出待确认卡片，卡片编辑可新建分类）、查账 / 归因 / 消费习惯、长期记忆、手动压缩；可整体关闭 |
 | AI 截图记账      | 从相册选一张支付/账单截图 → 视觉模型识别时间、金额、商户 → 生成同样的待确认卡片（多笔各一张）；截图不入库，发送后询问是否删除原图 |
@@ -188,11 +188,11 @@ ui/chat ──▶ AiRepository ──▶ ChatEngine ──▶ ChatClient（OkHtt
 
 ```
 系统通知 ──▶ notification/UconomyNotificationListenerService ──▶ LedgerRepository.ingestNotification ──▶ DAO
-                              └── Parsed 且 notifyEnabled ──▶ AutoRecordNotifier（逐笔「已生成一笔自动记账」）
+                              └── Parsed 且 notifyEnabled ──▶ AutoRecordNotifyScheduler（1 秒后 Receiver → AutoRecordNotifier）
 AlarmManager ──▶ notification/DailyReminderReceiver ──▶ DailyReminderRunner ──▶ LedgerRepository.pendingBills()
 ```
 
-即：Android 组件层（`notification/`）只负责“拿事件、派发、排闹钟、发通知”，业务判断全部落在 Repository 与纯函数（`NotificationParser`、`ReminderPlan`、`AutoRecordNotice`）。详见[第 13 章](#13-自动记账通知录入--待归类--每日提醒)。
+即：Android 组件层（`notification/`）只负责“拿事件、派发、排闹钟、调度并发送通知”，业务判断全部落在 Repository 与纯函数（`NotificationParser`、`ReminderPlan`、`AutoRecordNotice`）。详见[第 13 章](#13-自动记账通知录入--待归类--每日提醒)。
 
 ### 3.2 为什么没有 HTTP / 后端服务
 
@@ -278,8 +278,9 @@ app/src/main/java/com/uconomy/
 │   ├── ReminderPlan.kt             # 下次触发时刻/当日去重（纯函数）
 │   ├── ReminderScheduler.kt        # AlarmManager 排闹钟
 │   ├── ReminderNotifier.kt         # 通知渠道与汇总通知
-│   ├── AutoRecordNotifier.kt       # 逐笔「已生成一笔自动记账」通知（独立渠道与 id）
+│   ├── AutoRecordNotifier.kt       # 逐笔「已生成一笔自动记账」通知（独立高优先级渠道与 id）
 │   ├── AutoRecordNotice.kt         # 纯函数：通知标题/正文拼装
+│   ├── AutoRecordNotifyScheduler.kt # 1 秒延迟调度 + AutoRecordNotifyReceiver（避开微信通知）
 │   ├── DailyReminderRunner.kt      # 到点编排：重排 → 数账单 → 发通知
 │   ├── DailyReminderReceiver.kt    # 闹钟广播落点
 │   ├── AiMissedRecordWorker.kt     # 漏记提醒：本地判定 + 模型措辞 + 模板兜底
@@ -682,6 +683,9 @@ sealed class UconomyException(message: String) : Exception(message) {
 | 每笔通知用 `billId` 派生独立 id，不共用每日提醒的固定 id | 逐笔记录必须都能单独看到；固定 id 会互相覆盖，撞上 1001/1002 还会把汇总提醒顶掉 |
 | 通知文案抽成纯函数 `AutoRecordNotice` | 标题口径只有一处，可直接在 JVM 上单测，不依赖 Android 通知 API |
 | 卡片新建分类与分类管理页共用 `CategoryCreateDialog` | 两套表单必然漂移（名称长度、图标校验不一致），共用后不会出现「卡片能建、分类页拒绝」 |
+| 记账通知用独立 `IMPORTANCE_HIGH` 渠道（`auto_record_v2`） | 账单在后台已及时生成，但华为/荣耀等 ROM 会把 DEFAULT 渠道的后台通知压到应用前台才投递；高优先级渠道 + 系统后台白名单是应用侧唯一能做的改善，旧 DEFAULT 渠道在升级时删除 |
+| 记账通知延迟 1 秒用 `AlarmManager` 而不是 `delay` | 监听服务里的 `delay` 会在服务被系统回收时丢掉通知；闹钟能唤醒进程，顺便与微信支付通知错开，避免两条通知挤在一起像重复 |
+| 顶部入口一律回到该页根节点（不 `saveState` / `restoreState`） | 从通知进入的「待归类」是压在首页之上的普通页面，`saveState` 会把它记成首页的子栈；之后点「首页」或「设置」时 `restoreState` 又把它恢复出来，表现为弹回待归类。放弃 tab 子栈恢复，换取可预测的导航 |
 | 记忆只存不可计算的信息 | 消费习惯实时从账单算，避免记忆文件与真实数据两份口径打架 |
 | API Key 用 Keystore 加密并排除备份 | 换机后密文本来也解不开，但它不该离开设备；备份规则显式排除 `ai_settings.xml` |
 | 关闭 AI 时抽屉入口隐藏而不是置灰 | 开关语义是「整块功能不存在」，避免用户误以为还能用 |
@@ -958,7 +962,7 @@ API 配置页与 AI 记忆页从「设置 → AI」进入。
 | 编辑记账 | `edit_bill?billId=`     | 从账单页列表/日历或首页「最近账单」点击条目直接进入：支出/收入切换（切换清空分类）、分类网格（含「＋自定义」）、金额、时间、备注；左下角「删除」二次确认、右下角「确定」；保存/删除后返回，列表由 Flow 自动刷新 |
 | 分类管理 | `categories?isIncome=` | 支出/收入页签、预设分类标「预设分类 · 可编辑」、自定义分类标「自定义分类」，两类都可改名/换图标/删除；改图标弹窗 = 自定义输入框（可输入/粘贴任意 emoji，实时红字提示 +「常用图标」快捷网格，非法时禁用保存）；删除提示「账单将变为未归类」 |
 | 设置     | `settings`             | 一级页只放三个入口（标题 + 说明 + ›，无分组标题）：自动记账、AI、分类管理；分类管理直接进分类页 |
-| 自动记账设置 | `settings/auto_record` | 二级页（顶栏「自动记账」+ 返回）：总开关、通知使用权状态与跳转、通知自检、记账通知、每日提醒开关与时间、监听微信/支付宝 |
+| 自动记账设置 | `settings/auto_record` | 二级页（顶栏「自动记账」+ 返回）：总开关、通知使用权状态与跳转、通知自检、记账通知（含「支付后收不到通知？」的系统设置指引）、每日提醒开关与时间、监听微信/支付宝 |
 | AI 设置  | `settings/ai`          | 二级页（顶栏「AI」+ 返回）：总开关、启动时打开、漏记提醒、发送截图后询问删除、API 配置、AI 记忆、累计用量、隐私同意 |
 | AI 对话  | `chat?prompt=`         | 多会话（右侧抽屉，可新建/重命名/删除）、流式回答、工具调用链（可展开看参数与结果）、待确认卡片（编辑 / 确认 / 忽略 / 删除二次确认；编辑表单末位「＋自定义」可当场新建分类）、顶栏压缩与新会话；输入栏「截图」从相册选支付截图交给识图模型（多笔各出一张卡片，截图不入库），发送后询问是否删除原图；点击漏记通知进来会带一句预填提问并自动发送 |
 | API 配置 | `ai_config`            | `baseUrl` / `model` / `visionModel`（识图模型，可留空）/ `apiKey`（掩码显示）+ 四个厂商预设 + 测试连接 + 清除 |
@@ -1020,13 +1024,13 @@ API 配置页与 AI 记忆页从「设置 → AI」进入。
 
 | 层 | 文件 | 职责 |
 | --- | --- | --- |
-| 系统接口 | `notification/UconomyNotificationListenerService.kt` | 接收系统通知回调，压平成 `IncomingNotification`，交给数据层 |
+| 系统接口 | `notification/UconomyNotificationListenerService.kt` | 接收系统通知回调，压平成 `IncomingNotification`，交给数据层；`Parsed` 后调度 1 秒延迟通知，被系统解绑时请求重绑 |
 | 自检 | `notification/NotificationScanLog.kt` | 记录最近 30 条通知与判定结果（「设置 → 自动记账 → 通知自检」） |
 | 解析 | `data/repository/NotificationParser.kt` | 纯函数：文本 → `Parsed` / `NeedsManual` / `Ignored` / `NotRelevant` |
 | 入库 | `data/repository/LedgerRepository.kt`（`ingestNotification` 起） | 时间窗过滤、去重、事务内写事件 + 账单 |
 | 设置 | `data/settings/AutoRecordSettings.kt` | 总开关、记账通知、提醒时间、监听对象、上次提醒日期 |
 | 提醒 | `notification/Reminder*.kt`、`DailyReminder*.kt`、`BootReceiver.kt` | 算时间、排闹钟、发通知、开机重排 |
-| 记账通知 | `notification/AutoRecordNotifier.kt`、`notification/AutoRecordNotice.kt` | 生成 `pending` 账单后逐笔发通知（标题含方向/金额/来源，正文为通知原文） |
+| 记账通知 | `notification/AutoRecordNotifier.kt`、`notification/AutoRecordNotice.kt`、`notification/AutoRecordNotifyScheduler.kt` | 生成 `pending` 账单后延迟 1 秒逐笔发通知（高优先级渠道，标题含方向/金额/来源，正文为通知原文） |
 | 界面 | `ui/pending`、`ui/classify`、`ui/unrecognized`、`ui/addbill`、`ui/settings` | 归类、补录、开关 |
 | 依赖装配 | `di/AppContainer.kt` | 上面这些类的唯一实例 |
 
@@ -1049,7 +1053,7 @@ LedgerRepository.ingestNotification(incoming)
         │  ⑦ 仅 Parsed：add(Bill(status=pending, category="", externalKey=去重键))
         │  ⑧ purgeResolvedEvents(now)：清理 30 天前已处理事件
         ▼  事务提交，返回 IngestResult
-        │  ⑨ 仅 Parsed 且 notifyEnabled：AutoRecordNotifier.notify → 逐笔一条「已生成一笔自动记账」
+        │  ⑨ 仅 Parsed：AutoRecordNotifyScheduler.schedule（1 秒后由闹钟发通知，发送前再判 notifyEnabled）
         ▼
 bills(pending) → 待归类页 / 抽屉角标 / 每日提醒计数
 ```
@@ -1069,7 +1073,7 @@ bills(pending) → 待归类页 / 抽屉角标 / 每日提醒计数
 | ⑥ | `LedgerRepository.upsertEvent(...)` | 按 `notificationKey` 插入或更新事件行，返回事件 id |
 | ⑦ | `LedgerRepository.add(bill)` | 复用普通账单写入：校验 + `externalKey` 唯一约束兜底去重 |
 | ⑧ | `LedgerRepository.purgeResolvedEvents(now)` / `purgeResolvedEventsBefore(cutoff)` | 只删 `parsed`/`ignored`，`needs_manual` 永久保留直到用户处理 |
-| ⑨ | `AutoRecordNotifier.notify(billId, notice)` / `AutoRecordNotice.of(...)` | 账单提交**之后**才发通知：通知失败或没有权限都不影响记账。只对 `Parsed` 发，`Duplicate` 与 `needs_manual` 不打扰；`notifyEnabled` 关闭时跳过。标题由方向/金额/来源拼成，正文用 `bill.note`（清洗后的通知原文） |
+| ⑨ | `AutoRecordNotifyScheduler.schedule(billId)` → `AutoRecordNotifyReceiver` → `AutoRecordNotifier.notify(...)` | 账单提交后**延迟 1 秒**再由闹钟触发发送：避开微信/支付宝自身的支付通知，同时借闹钟唤醒提高后台投递成功率。只对 `Parsed` 调度；发送时重新读账单并检查 `notifyEnabled`（1 秒内被删/被关就不发）。标题由方向/金额/来源拼成，正文用 `bill.note`（清洗后的通知原文） |
 
 返回值 `IngestResult` 由监听服务交给 `NotificationScanLog`（「设置 → 自动记账 → 通知自检」展示），仅在可调试包额外写 Logcat；它也是判断“到底发生了哪一步”的最快入口，排查时可以先在这里打日志。
 
@@ -1170,7 +1174,10 @@ DailyReminderRunner.run(now)
 | `ReminderNotifier.ensureChannel()` | 建渠道（`daily_reminder`），重复调用无副作用 |
 | `ReminderNotifier.canPostNotifications()` | 13+ 用户关了通知时提前返回，避免“以为发了其实被系统丢了” |
 | `ReminderNotifier.notifyPendingCount(count)` | 发汇总通知，返回是否成功；失败时**不要**记 `lastRemindDate` |
-| `AutoRecordNotifier.notify(billId, notice)` | 逐笔记账通知，`notificationId = 10000 + billId % 100000`，不与每日提醒的 1001/1002 冲突；点击跳待归类 |
+| `AutoRecordNotifier.notify(billId, notice)` | 逐笔记账通知，渠道 `auto_record_v2`（`IMPORTANCE_HIGH`，后台也更可能立即投递），`notificationId = 10000 + billId % 100000`，不与每日提醒的 1001/1002 冲突；点击跳待归类 |
+| `AutoRecordNotifyScheduler.schedule(billId)` | 用 `AlarmManager` 在 1 秒后触发 `AutoRecordNotifyReceiver`：通知与微信支付通知错开，且闹钟会短暂唤醒应用，降低 ROM 暂缓后台通知的概率；拿不到精确闹钟时降级为 `setAndAllowWhileIdle` |
+| `AutoRecordNotifyReceiver.onReceive` | 只带 `billId`，重新查库后再发；1 秒内账单被删或开关被关就不发，`goAsync()` + `finally { finish() }` |
+| `UconomyNotificationListenerService.onListenerDisconnected` | 系统解绑监听后立刻 `requestRebind`：否则要等用户下次打开应用才恢复，表现为「支付后很久才记账」 |
 | `ReminderNotifier.cancel()` | 待归类清零时撤掉通知栏里的旧提醒 |
 | `BootReceiver.onReceive` | `BOOT_COMPLETED` / `MY_PACKAGE_REPLACED` / `TIME_SET` / `TIMEZONE_CHANGED` → `reschedule()` |
 | `UconomyApplication.onCreate` | 冷启动补一次重排（部分 ROM 会拦截开机广播） |
@@ -1186,7 +1193,7 @@ DailyReminderRunner.run(now)
 | 去重键（`notificationKey\|postTime`）唯一 | `UNIQUE(notificationKey)` 索引 | 同一条通知被重复插入；只用 key 会把微信复用通知 id 的新交易误判为重复 |
 | 事件的 `billId` 非空 ⇒ `outcome = parsed` | `linkEventToBill` / `ingestNotification` | 补录后事件仍留在「无法识别」 |
 | 只有 `Parsed` 才写 `bills` | `ingestNotification` | 无金额账单进入统计 |
-| 记账通知只在 `Parsed` 且事务提交后发送 | `UconomyNotificationListenerService` | 通知异常回滚账单；`Duplicate`/`needs_manual` 重复打扰 |
+| 记账通知只在 `Parsed` 且事务提交后调度 | `UconomyNotificationListenerService` | 通知异常回滚账单；`Duplicate`/`needs_manual` 重复打扰 |
 | 全局只有一个提醒闹钟 | `ReminderScheduler.REQUEST_CODE` | 多个闹钟 → 一天多条提醒 |
 | 统计只读 `confirmed` | `BillDao` 的查询 | 未归类账单提前计入收支 |
 
@@ -1204,7 +1211,7 @@ DailyReminderRunner.run(now)
 | 补录后仍显示在「无法识别」 | `AddBillViewModel.linkEventIfNeeded` 是否拿到 `linkedEventId`（路由参数 `eventId` 是否为 0） |
 | 提醒不来 | ①开关；②`canScheduleExactAlarms`（14+ 默认关闭会降级）；③通知权限 13+；④厂商后台限制；`adb shell dumpsys alarm` 搜 `com.uconomy` |
 | 一天收到多条提醒 | `lastRemindDate` 是否写入成功、`shouldNotifyToday` 是否被绕过、是否有第二个闹钟 |
-| 记账了但没收到「已生成一笔自动记账」 | ①设置 → 自动记账 → 记账通知 是否打开；②13+ 通知权限；③系统里「自动记账」渠道是否被关；④看「通知自检」这一步是否为 `已记账 bill#N`（`已存在`/`无法识别` 本来就不发） |
+| 记账了但没收到「已生成一笔自动记账」 | 通知固定延迟 1 秒，属预期；①设置 → 自动记账 → 记账通知 是否打开；②13+ 通知权限；③系统里「自动记账」渠道是否被关；④看「通知自检」这一步是否为 `已记账 bill#N`（`已存在`/`无法识别` 本来就不发）；⑤华为/荣耀、小米等 ROM 会延迟后台通知：账单时间仍是支付时间、通知却要打开应用才出现时，把应用设为允许自启动/后台运行、关闭电池优化（设置页「支付后收不到通知？」可直达应用详情页），应用本身已使用 `IMPORTANCE_HIGH` 渠道与闹钟唤醒提高后台投递概率；⑥从最近任务划掉应用或强停会暂停监听并清除闹钟，该笔通知可能丢失（账单不受影响） |
 | 提醒点进去落到首页 | `MainActivity.EXTRA_START_ROUTE` 是否传到 `UconomyApp.startRoute`；进程已存在时走的是 `onNewIntent` |
 
 ### 13.8 手动验证
@@ -1219,8 +1226,11 @@ adb logcat -s UconomyNotification:D
 # 查看提醒闹钟是否排上（搜 com.uconomy）
 adb shell dumpsys alarm | Select-String -Pattern "uconomy" -Context 2,2
 
-# 查看逐笔记账通知是否发出（渠道 id = auto_record）
-adb shell dumpsys notification --noredact | Select-String -Pattern "auto_record" -Context 0,2
+# 查看逐笔记账通知是否发出（渠道 id = auto_record_v2）
+adb shell dumpsys notification --noredact | Select-String -Pattern "auto_record_v2" -Context 0,2
+
+# 查看 1 秒延迟通知的闹钟是否排上
+adb shell dumpsys alarm | Select-String -Pattern "AutoRecordNotifyReceiver" -Context 1,1
 
 # 进 doze 验证 setAndAllowWhileIdle 的降级行为
 adb shell dumpsys deviceidle force-idle

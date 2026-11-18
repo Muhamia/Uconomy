@@ -2,8 +2,11 @@ package com.uconomy.ui.settings
 
 import android.Manifest
 import android.app.TimePickerDialog
+import android.content.Intent
 import android.content.pm.PackageManager
+import android.net.Uri
 import android.os.Build
+import android.provider.Settings
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.clickable
@@ -211,6 +214,37 @@ fun AutoRecordSettingsScreen(
                             if (enabled) requestNotificationPermissionIfNeeded()
                         },
                     )
+                }
+                if (config.notifyEnabled) {
+                    item(key = "auto_record_notify_hint") {
+                        ListItem(
+                            headlineContent = { Text("支付后收不到通知？") },
+                            supportingContent = {
+                                Text(
+                                    "华为/荣耀：设置 → 应用和服务 → 应用启动管理 → Uconomy，" +
+                                        "关闭「自动管理」，打开自启动 / 关联启动 / 后台活动；" +
+                                        "再到「电池 → 应用耗电管理」允许 Uconomy 后台活动。" +
+                                        "小米等系统请允许自启动与后台运行，并关闭电池优化。",
+                                )
+                            },
+                            trailingContent = {
+                                Text(
+                                    text = "去设置 ›",
+                                    style = MaterialTheme.typography.labelLarge,
+                                    color = MaterialTheme.colorScheme.primary,
+                                )
+                            },
+                            modifier = Modifier.clickable {
+                                // 直接落到本应用的系统详情页：通知、电池、后台管理都在这一页的入口附近。
+                                val intent = Intent(
+                                    Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                                    Uri.fromParts("package", context.packageName, null),
+                                )
+                                runCatching { context.startActivity(intent) }
+                            },
+                        )
+                        HorizontalDivider()
+                    }
                 }
                 item(key = "remind_enabled") {
                     SettingsSwitchRow(

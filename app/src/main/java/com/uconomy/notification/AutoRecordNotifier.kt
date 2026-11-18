@@ -26,16 +26,22 @@ class AutoRecordNotifier(private val context: Context) {
 
     fun ensureChannel() {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
+        val manager = context.getSystemService(NotificationManager::class.java)
+
+        // 渠道重要性一旦创建就不能修改，升级时只能换新 id；
+        // 顺手删掉旧渠道，避免系统设置里出现两个同名的「自动记账」。
+        manager.deleteNotificationChannel(CHANNEL_ID_LEGACY)
+
         val channel = NotificationChannel(
             CHANNEL_ID,
             "自动记账",
-            // 逐笔通知，但金额与来源需要用户一眼看到，因此与每日提醒同为 DEFAULT。
-            NotificationManager.IMPORTANCE_DEFAULT,
+            // HIGH：部分 ROM（华为/荣耀等）会把后台应用 DEFAULT 渠道的通知
+            // 压到应用进入前台才投递，而记账通知的价值就在「支付后立刻看到」。
+            NotificationManager.IMPORTANCE_HIGH,
         ).apply {
             description = "自动生成待归类账单时通知你"
         }
-        context.getSystemService(NotificationManager::class.java)
-            .createNotificationChannel(channel)
+        manager.createNotificationChannel(channel)
     }
 
     /**
@@ -67,7 +73,7 @@ class AutoRecordNotifier(private val context: Context) {
             .setStyle(NotificationCompat.BigTextStyle().bigText(notice.text))
             .setContentIntent(contentIntent)
             .setAutoCancel(true)
-            .setPriority(NotificationCompat.PRIORITY_DEFAULT)
+            .setPriority(NotificationCompat.PRIORITY_HIGH)
             .build()
 
         NotificationManagerCompat.from(context).notify(notificationId(billId), notification)
@@ -79,7 +85,12 @@ class AutoRecordNotifier(private val context: Context) {
         ID_BASE + (billId % ID_RANGE).toInt()
 
     private companion object {
-        const val CHANNEL_ID = "auto_record"
+        /**
+         * `auto_record` 是初版的 DEFAULT 渠道；重要性不可修改，因此升级为 HIGH 时换新 id。
+         * 旧 id 在 [ensureChannel] 里删除。
+         */
+        const val CHANNEL_ID = "auto_record_v2"
+        const val CHANNEL_ID_LEGACY = "auto_record"
 
         /** 与 `ReminderNotifier` 的 1001/1002 保持距离。 */
         const val ID_BASE = 10_000

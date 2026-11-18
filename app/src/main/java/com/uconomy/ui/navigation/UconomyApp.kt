@@ -252,9 +252,12 @@ fun UconomyApp(
         scope.launch {
             drawerState.close()
             navController.navigate(route) {
-                popUpTo(navController.graph.findStartDestination().id) { saveState = true }
+                // 顶部入口一律回到该页的根节点：不 saveState / restoreState。
+                // 之前用 saveState 把「从通知进入的待归类」当成首页的子栈保存，
+                // restoreState 又会在之后点任意顶部页时把它恢复出来 ——
+                // 表现为点「首页」或「设置」却弹回待归类。
+                popUpTo(navController.graph.findStartDestination().id)
                 launchSingleTop = true
-                restoreState = true
             }
         }
     }

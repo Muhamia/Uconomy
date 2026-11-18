@@ -1,6 +1,7 @@
 package com.uconomy.notification
 
 import android.app.Notification
+import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.content.pm.ApplicationInfo
@@ -13,7 +14,6 @@ import com.uconomy.UconomyApplication
 import com.uconomy.data.model.IncomingNotification
 import com.uconomy.data.model.IngestResult
 import com.uconomy.data.repository.NotificationParser
-import com.uconomy.di.AppContainer
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -54,11 +54,15 @@ class UconomyNotificationListenerService : NotificationListenerService() {
             // 只在可调试包输出原文到 Logcat；自检记录本身只留最近 10 条并截断。
             NotificationScanLog.record(this@UconomyNotificationListenerService, incoming, result)
             // 只有真的新建了账单才通知：Duplicate/NeedsManual 等分支不该打扰用户。
-            if (result is IngestResult.Parsed) {
-                // 通知是「事后告知」：读账单或发通知任何一步失败，都不能让协程异常逃逸
-                // （未捕获的协程异常会直接杀掉进程），更不能影响已经提交的账单。
-                runCatching { notifyAutoRecord(container, incoming, result.billId) }
-                    .onFailure { Log.w(TAG, "发送记账通知失败：bill#${result.billId}", it) }
+            // 延迟 3 秒再由闹钟触发发送：既避开微信/支付宝自身的支付通知，
+            // 也让发送发生在系统唤醒应用的时刻，后台更不容易被 ROM 暂缓。
+            if (result is IngestResult.Parsed && container.autoRecordSettings.current.notifyEnabled) {
+                runCatching {
+                    AutoRecordNotifyScheduler.schedule(
+                        this@UconomyNotificationListenerService,
+                        result.billId,
+                    )
+                }.onFailure { Log.w(TAG, "调度记账通知失败：bill#${result.billId}", it) }
             }
             if (isDebuggable) {
                 Log.d(TAG, "${incoming.packageName} | ${incoming.title} | ${incoming.text} -> $result")
@@ -66,33 +70,23 @@ class UconomyNotificationListenerService : NotificationListenerService() {
         }
     }
 
-    /**
-     * 账单已在事务里提交，这里只负责「告知」，顺序不能反：
-     * 通知失败与没有通知权限都不该影响记账结果。
-     */
-    private suspend fun notifyAutoRecord(
-        container: AppContainer,
-        incoming: IncomingNotification,
-        billId: Long,
-    ) {
-        if (!container.autoRecordSettings.current.notifyEnabled) return
-        val bill = container.ledgerRepository.billById(billId) ?: return
-        container.autoRecordNotifier.notify(
-            billId = bill.id,
-            notice = AutoRecordNotice.of(
-                amount = bill.amount,
-                isIncome = bill.isIncome,
-                appSource = bill.appSource,
-                // note 是解析器清洗过的通知正文（压缩空白、截断 200 字），优先用它；
-                // 兜底才回到原始正文，避免正文过长把通知撑爆。
-                rawText = bill.note.ifBlank { incoming.text },
-            ),
-        )
-    }
-
     /** 用 `debuggable` 标记判断而不是 BuildConfig：本模块没开 `buildFeatures.buildConfig`。 */
     private val isDebuggable: Boolean
         get() = (applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE) != 0
+
+    /**
+     * 系统因内存压力、省电策略或应用被冻结而解绑后，不会自动恢复监听；
+     * 官方建议在这里主动请求重绑，否则要等用户下一次打开应用才恢复，
+     * 表现就是「支付后很久才记账」。
+     */
+    override fun onListenerDisconnected() {
+        super.onListenerDisconnected()
+        runCatching {
+            requestRebind(
+                ComponentName(this, UconomyNotificationListenerService::class.java),
+            )
+        }.onFailure { Log.w(TAG, "请求重新绑定通知监听失败", it) }
+    }
 
     override fun onDestroy() {
         scope.cancel()
