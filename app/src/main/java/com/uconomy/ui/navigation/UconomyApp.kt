@@ -20,6 +20,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Modifier
@@ -43,6 +44,7 @@ import com.uconomy.data.ai.MemoryStore
 import com.uconomy.data.ai.SecretStore
 import com.uconomy.data.repository.LedgerRepository
 import com.uconomy.data.settings.AutoRecordSettings
+import com.uconomy.data.settings.NoticeGate
 import com.uconomy.notification.ReminderScheduler
 import com.uconomy.ui.about.AboutRoute
 import com.uconomy.ui.about.FaqRoute
@@ -53,6 +55,8 @@ import com.uconomy.ui.chat.AiConfigRoute
 import com.uconomy.ui.chat.AiMemoryRoute
 import com.uconomy.ui.chat.ChatRoute
 import com.uconomy.ui.classify.ClassifyRoute
+import com.uconomy.ui.common.FeatureNoticeDialog
+import com.uconomy.ui.common.missingFeatures
 import com.uconomy.ui.editbill.EditBillRoute
 import com.uconomy.ui.home.HomeRoute
 import com.uconomy.ui.pending.PendingRoute
@@ -176,6 +180,7 @@ private fun safeBack(navController: NavHostController): () -> Unit =
 fun UconomyApp(
     repository: LedgerRepository,
     autoRecordSettings: AutoRecordSettings,
+    noticeGate: NoticeGate,
     reminderScheduler: ReminderScheduler,
     aiRepository: AiRepository,
     aiSettings: AiSettings,
@@ -195,6 +200,19 @@ fun UconomyApp(
     val aiConfig by aiSettings.config.collectAsStateWithLifecycle()
     val destinations = drawerDestinations(aiConfig.enabled)
     val topLevelRoutes = destinations.map { it.route }.toSet()
+
+    // 「功能未开启」提示只在冷启动时判定**一次**：这里取当时的开关快照，
+    // 之后用户在设置里改开关（哪怕两个都关掉）都不会再触发，避免反复打扰。
+    // 从通知深链进来（startRoute 非空）时跳过——用户正要去处理某件具体的事，弹窗只会挡路。
+    val missingFeatureNames = remember {
+        if (noticeGate.suppressed || startRoute != null) {
+            emptyList()
+        } else {
+            missingFeatures(autoRecordSettings.current.enabled, aiSettings.current.enabled)
+        }
+    }
+    // 用 rememberSaveable：旋转屏幕或进程恢复后，已经关掉的弹窗不该重新冒出来。
+    var noticeVisible by rememberSaveable { mutableStateOf(missingFeatureNames.isNotEmpty()) }
 
     // 启动页只在首次组合时取快照：运行中改设置不应重建 NavHost 把返回栈清空。
     val startDestination = remember {
@@ -598,5 +616,25 @@ fun UconomyApp(
                 )
             }
         }
+
+        // 冷启动时若两个功能都没开（或只开了一个），提示用户去设置。
+        // 放在 NavHost 之外：弹窗不参与导航，换页时不会跟着重建。
+        if (noticeVisible && missingFeatureNames.isNotEmpty()) {
+            FeatureNoticeDialog(
+                names = missingFeatureNames,
+                onClose = { noticeVisible = false },
+                onDontShowAgain = {
+                    // 永久生效：写入偏好后，之后每次冷启动都直接跳过。
+                    noticeGate.suppress()
+                    noticeVisible = false
+                },
+                // 与抽屉「设置」按钮完全一致：回到顶部页的根节点。
+                onGoSettings = {
+                    noticeVisible = false
+                    navigateToTopLevel(Routes.SETTINGS)
+                },
+            )
+        }
     }
 }
+

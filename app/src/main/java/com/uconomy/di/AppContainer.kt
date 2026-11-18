@@ -13,6 +13,7 @@ import com.uconomy.data.ai.ToolExecutor
 import com.uconomy.data.local.UconomyDatabase
 import com.uconomy.data.repository.LedgerRepository
 import com.uconomy.data.settings.AutoRecordSettings
+import com.uconomy.data.settings.NoticeGate
 import com.uconomy.notification.AiMissedRecordWorker
 import com.uconomy.notification.AutoRecordNotifier
 import com.uconomy.notification.DailyReminderRunner
@@ -54,6 +55,9 @@ class AppContainer(context: Context) {
      * 服务要同步读 `current`，设置页要订阅 `config` 的 Flow。
      */
     val autoRecordSettings: AutoRecordSettings by lazy { AutoRecordSettings(applicationContext) }
+
+    /** 「功能未开启」弹窗的「不再显示」标记；与功能配置分开存，见 [NoticeGate]。 */
+    val noticeGate: NoticeGate by lazy { NoticeGate(applicationContext) }
 
     /**
      * 每日提醒链路：闹钟调度 → 广播落点 → 编排（查待归类数、发通知）。

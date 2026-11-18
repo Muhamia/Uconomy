@@ -43,6 +43,7 @@ class MainActivity : ComponentActivity() {
                 UconomyApp(
                     repository = repository,
                     autoRecordSettings = container.autoRecordSettings,
+                    noticeGate = container.noticeGate,
                     reminderScheduler = container.reminderScheduler,
                     aiRepository = container.aiRepository,
                     aiSettings = container.aiSettings,

@@ -51,6 +51,7 @@
 | AI 对话（可选）  | 抽屉「AI 对话」：自然语言记账（先出待确认卡片，卡片编辑可新建分类）、查账 / 归因 / 消费习惯、长期记忆、手动压缩；可整体关闭 |
 | AI 截图记账      | 从相册选一张支付/账单截图 → 视觉模型识别时间、金额、商户 → 生成同样的待确认卡片（多笔各一张）；截图不入库，发送后询问是否删除原图 |
 | AI 漏记提醒      | 每天最多一次：按消费习惯判断今天是否漏记，模型只负责措辞，失败用模板兜底 |
+| 功能未开启提示   | 冷启动时若「自动记账」与「AI 对话」未开启（其一或全部），弹窗提示缺失项：关闭 / 不再显示（永久生效）/ 去设置 |
 
 **设计原则**：同一份数据 + 同一组参数 = 确定的结果；后端不格式化金额、不弹提示、不保存展示状态（排序偏好、图表类型都由 UI 决定）。
 **AI 边界**：AI 只调 `LedgerRepository` 的公开函数，写账目一律先出卡片、由用户确认；关闭 AI 后入口隐藏、后台不跑、零网络。
@@ -219,7 +220,7 @@ app/src/main/java/com/uconomy/
 ├── UconomyApplication.kt            # 应用入口：持有 AppContainer
 ├── MainActivity.kt                  # 唯一 Activity：只负责建立 Compose 内容树
 ├── di/
-│   └── AppContainer.kt              # 手工 DI：Database / Repository / 自动记账设置 / 提醒调度（懒加载单例）
+│   └── AppContainer.kt              # 手工 DI：Database / Repository / 自动记账与 AI 设置 / 提醒调度（懒加载单例）
 ├── data/
     ├── model/                       # 领域模型（不依赖 Android / Room）
     │   ├── Bill.kt                  # 账单 + source/status/appSource 常量
@@ -264,7 +265,8 @@ app/src/main/java/com/uconomy/
     │   ├── MissedRecordPlanner.kt   # 纯函数：今天是否漏记、该提醒哪个分类
     │   └── ScreenshotImage.kt       # 截图记账：长边 ≤1280 + JPEG 压缩 + base64（data URL）
     ├── settings/
-    │   └── AutoRecordSettings.kt    # 自动记账设置（SharedPreferences + StateFlow）
+    │   ├── AutoRecordSettings.kt    # 自动记账设置（SharedPreferences + StateFlow）
+    │   └── NoticeGate.kt            # 「功能未开启」弹窗的「不再显示」标记
     └── repository/
         ├── LedgerRepository.kt      # ★ 对外唯一入口（含 ingestNotification / searchBills）
         ├── NotificationParser.kt    # 通知文本 → 金额/方向（纯函数）
@@ -277,7 +279,7 @@ app/src/main/java/com/uconomy/
 │   ├── NotificationScanLog.kt      # 通知自检（设置页数据源）
 │   ├── ReminderPlan.kt             # 下次触发时刻/当日去重（纯函数）
 │   ├── ReminderScheduler.kt        # AlarmManager 排闹钟
-│   ├── ReminderNotifier.kt         # 通知渠道与汇总通知
+│   ├── ReminderNotifier.kt         # 通知渠道与汇总通知（每日提醒 / 漏记提醒）
 │   ├── AutoRecordNotifier.kt       # 逐笔「已生成一笔自动记账」通知（独立高优先级渠道与 id）
 │   ├── AutoRecordNotice.kt         # 纯函数：通知标题/正文拼装
 │   ├── AutoRecordNotifyScheduler.kt # 1 秒延迟调度 + AutoRecordNotifyReceiver（避开微信通知）
@@ -287,7 +289,7 @@ app/src/main/java/com/uconomy/
 │   └── BootReceiver.kt             # 开机/更新/改时间/改时区后重排
 └── ui/                              # Compose 前端（每页 = Screen + ViewModel + Route）
     ├── theme/                       # Material 3 配色与主题
-    ├── common/                      # 格式化、MoneyInput、TextInput、BillRow、DaySectionHeader、分类选择器、新建分类对话框（CategoryCreateDialog）、账单搜索栏（BillSearchBar/BillSearchEntry）、饼图/折线图、日期时间选择、一次性提示（TransientMessage）
+    ├── common/                      # 格式化、MoneyInput、TextInput、BillRow、DaySectionHeader、分类选择器、新建分类对话框（CategoryCreateDialog）、账单搜索栏（BillSearchBar/BillSearchEntry）、饼图/折线图、日期时间选择、一次性提示（TransientMessage）、功能未开启弹窗（FeatureNotice）
     ├── navigation/UconomyApp.kt     # 抽屉 + NavHost，集中管理全部路由
     ├── home/                        # 首页：今日/本月汇总、本月分类饼图、7 日趋势、搜索入口、最近账单（筛选/排序）
     ├── bills/                       # 账单：按月切换，列表 / 日历双视图，关键字搜索（本周/本月/本年）
@@ -318,7 +320,7 @@ app/src/main/java/com/uconomy/
         ├── AboutContent.kt          # 内嵌的说明正文（三个章节）
         ├── AboutMarkdown.kt         # 简易 Markdown 解析：标题 / 段落 / 列表 / 行内加粗
         ├── AboutScreen.kt           # MarkdownTextScreen（共用长文页）+ AboutRoute，LazyColumn + 抽屉入口
-        ├── FaqContent.kt            # 内嵌的常见问题（自动记账 / AI Agent 两节，共 5 组问答）
+        ├── FaqContent.kt            # 内嵌的常见问题（自动记账 / AI Agent 两节，共 4 组问答）
         └── FaqScreen.kt             # FaqRoute：使用说明QA 页，复用同一个长文排版
 
 app/src/test/java/com/uconomy/
@@ -336,6 +338,7 @@ app/src/test/java/com/uconomy/
 │   ├── EmojiIconTest.kt                 # 图标判定（分簇 + Emoji 属性 + 区块兜底）
 │   └── NotificationParserTest.kt        # 解析规则
 ├── data/settings/AutoRecordSettingsTest.kt
+├── data/settings/NoticeGateTest.kt      # 「不再显示」标记：默认关、跨实例生效、不污染功能配置
 ├── data/ai/
 │   ├── AiSettingsTest.kt                # 默认值 / 持久化 / token 累加
 │   ├── SecretStoreTest.kt               # 加密存取 / 掩码 / 清除
@@ -359,7 +362,8 @@ app/src/test/java/com/uconomy/
 ├── ui/common/
 │   ├── MoneyInputTest.kt                # 金额输入过滤
 │   ├── TextInputTest.kt                 # 按 Unicode 码点截断/计长
-│   └── FormatTest.kt                    # 金额格式化
+│   ├── FormatTest.kt                    # 金额格式化
+│   └── FeatureNoticeTest.kt             # 「功能未开启」弹窗文案：缺哪个提示哪个
 ├── ui/editbill/EditBillViewModelTest.kt
 ├── ui/home/HomeViewModelTest.kt
 ├── ui/chat/
@@ -699,11 +703,12 @@ sealed class UconomyException(message: String) : Exception(message) {
 
 ## 9. 测试
 
-当前 **386 个用例全部通过**（`LedgerRepositoryBillTest` 28 / `LedgerRepositoryCategoryTest` 22 / `NotificationParserTest` 27 /
+当前 **393 个用例全部通过**（`LedgerRepositoryBillTest` 28 / `LedgerRepositoryCategoryTest` 22 / `NotificationParserTest` 27 /
 `LedgerRepositoryIngestTest` 17 / `TimeRangesTest` 15 / `BillValidatorTest` 15 / `ReminderPlanTest` 14 /
 `AutoRecordSettingsTest` 9 / `EmojiIconTest` 8 / `BillSearchTest` 7 / `EditBillViewModelTest` 7 / `MigrationTest` 7 /
 `StatisticsCalculatorTest` 6 / `NotificationScanLogTest` 6 / `AutoRecordNoticeTest` 6 / `LedgerRepositorySearchTest` 5 / `MoneyInputTest` 5 /
 `TextInputTest` 5 / `FormatTest` 5 / `BillsViewModelTest` 5 / `AboutMarkdownTest` 6 / `PendingViewModelTest` 3 / `HomeViewModelTest` 2 /
+`NoticeGateTest` 3 / `FeatureNoticeTest` 4 /
 AI：`ToolExecutorTest` 31 / `AiRepositoryTest` 20 / `SseParserTest` 11 / `ContextBuilderTest` 11 / `AiSettingsTest` 10 /
 `ChatViewModelTest` 10 / `HabitAnalyzerTest` 9 / `MemoryStoreTest` 8 / `CompressorTest` 8 / `SecretStoreTest` 7 /
 `ToolRegistryTest` 7 / `MissedRecordPlannerTest` 7 / `ChatEngineTest` 6 / `ScreenshotDeleterTest` 6 /
@@ -733,7 +738,9 @@ AI：`ToolExecutorTest` 31 / `AiRepositoryTest` 20 / `SseParserTest` 11 / `Conte
 | `EditBillViewModelTest`        | 编辑页预填、保存保留 `source`/`externalKey`/`appSource`、切换方向清空并换分类、二次确认后才删除、账单不存在或待归类时不可编辑 |
 | `MoneyInputTest`               | 金额输入过滤：只留数字与首个小数点、小数最多两位、整数最多九位、允许 `.` 开头/结尾、纯符号归一化为空串 |
 | `TextInputTest`                | 按 Unicode 码点截断/计长：emoji 与变体选择符只占 1 个字，中文与英文混排不越界 |
+| `NoticeGateTest`               | 「不再显示」标记默认关闭、写入后跨实例仍生效、写入不改变自动记账 / AI 的功能开关 |
 | `FormatTest`                   | 金额千分位与两位小数、负数符号位置、收支正负号、图表金额「万」缩写、折线图单点标签保留必要小数 |
+| `FeatureNoticeTest`            | 弹窗文案：两个都缺时按固定顺序拼接、只缺一个时只提示该项、两个都开时无提示内容 |
 | `HomeViewModelTest`            | 删除账单后列表与今日/本月统计同步刷新、点击条目直接发出带账单 id 的编辑跳转 |
 | `BillSearchTest`               | 关键字匹配：分类/备注/金额（整数、小数、千分位、`¥`）/日期（多种常见写法）、忽略大小写、空关键字全部命中、无关关键字不命中 |
 | `LedgerRepositorySearchTest`   | `searchBills` 的区间左闭右开、只返回 `confirmed`（pending 与区间外不出现）、时间倒序、空关键字等价 `billsBetween`、写入后结果自动刷新 |
@@ -968,7 +975,7 @@ API 配置页与 AI 记忆页从「设置 → AI」进入。
 | API 配置 | `ai_config`            | `baseUrl` / `model` / `visionModel`（识图模型，可留空）/ `apiKey`（掩码显示）+ 四个厂商预设 + 测试连接 + 清除 |
 | AI 记忆  | `ai_memory`            | 查看 / 编辑 markdown、字节计数、超 4KB 拒绝保存、清空（二次确认）、撤销上次保存 |
 | 应用介绍 | `about`                | 抽屉入口；把随包发布的说明文本（三个章节：基础功能 / 拓展功能 / 特色）按标题·段落·列表排版成长文，离线可读，不联网、不读数据库 |
-| 使用说明QA | `faq`                | 抽屉入口；用与应用介绍相同的长文排版渲染常见问题（自动记账 / AI Agent 两节、共 5 组问与答，问答各成一段），离线可读，不联网、不读数据库 |
+| 使用说明QA | `faq`                | 抽屉入口；用与应用介绍相同的长文排版渲染常见问题（自动记账 / AI Agent 两节、共 4 组问与答，问答各成一段），离线可读，不联网、不读数据库 |
 
 约定：
 
@@ -987,6 +994,7 @@ API 配置页与 AI 记忆页从「设置 → AI」进入。
 - 金额只做展示格式化（`ui/common/Format.kt`），统计口径仍由 Repository 统一；
 - 一次性提示用 Snackbar（页面级）或对话框内联错误（分类表单），状态保留在 ViewModel；
 - Snackbar 提示统一用 `ui/common/TransientMessage`，全部页面（首页 / 账单 / 待归类 / 分类管理 / 无法识别 / 新增记账 / 编辑记账 / 归类）都已迁移：消息带**产生时刻**，页面显示前先消费状态，再按系统时间算剩余时长，最多 3 秒后自动关闭（`showTransientMessage`）。这样"提示显示中切到别的页面再切回来"不会重播——若在 `showSnackbar` 之后才清状态，切走时协程被取消、清状态那步没执行，消息就一直留在 UiState 里。唯一例外是待归类页「已归类到 X」那条带「撤销」按钮的 Snackbar：它需要等用户点按钮，仍走 `SnackbarDuration.Long`；
+- 「功能未开启」提示只在冷启动组合时判定一次（取当时的开关快照）：两个功能都没开、或只开了一个时，弹窗正文按「自动记账」「AI对话功能」的固定顺序列出缺失项；「关闭」只隐藏本次，「不再显示」写入 `feature_notice` 后永久生效（无恢复入口，清除应用数据才会再来），「去设置」复用抽屉「设置」的 `navigateToTopLevel(Routes.SETTINGS)`；运行中改开关不会重复弹、从通知深链进来也不弹，可见性用 `rememberSaveable`，旋转屏幕或进程恢复后不会复活；文案拼接是纯函数（`missingFeatures` / `featureNoticeText`），因此不需要 ViewModel；
 - 首页图表不缓存 `summary`/`categoryAmount`/`trend` 的结果：它们挂在当期账单 `Flow` 的 `collect` 里重算，新增/编辑/删除/改名后自动刷新；
 - 账单的编辑与删除统一在编辑页完成：账单页/首页点击条目直接进入编辑页，删除只在编辑页左下角发起并二次确认，避免误触；
 - 例外是「待归类」条目：它还没进统计、也没有可编辑的内容，误读取时直接在待归类页删掉更省事，所以每行有红色「删除」+ 二次确认（`PendingEvent.DeleteRequested` → `delete(id)`），删除后弹一条「已删除」提示（3 秒自动消失）；对应的 `notification_events` 记录不清理，同一条通知再次推送仍按已处理去重，不会复活成新条目；
@@ -1072,7 +1080,7 @@ bills(pending) → 待归类页 / 抽屉角标 / 每日提醒计数
 | ⑤ | `IngestResult.Duplicate(billId)` | 去重键 = `notificationKey\|postTime`：同一条通知原地更新（postTime 不变）仍是重复；微信复用同一通知 id 推送的**新交易**（postTime 变化）会正常记账 |
 | ⑥ | `LedgerRepository.upsertEvent(...)` | 按 `notificationKey` 插入或更新事件行，返回事件 id |
 | ⑦ | `LedgerRepository.add(bill)` | 复用普通账单写入：校验 + `externalKey` 唯一约束兜底去重 |
-| ⑧ | `LedgerRepository.purgeResolvedEvents(now)` / `purgeResolvedEventsBefore(cutoff)` | 只删 `parsed`/`ignored`，`needs_manual` 永久保留直到用户处理 |
+| ⑧ | `purgeResolvedEvents(now)`（私有）/ `LedgerRepository.purgeResolvedEventsBefore(cutoff)` | 只删 `parsed`/`ignored`，`needs_manual` 永久保留直到用户处理；保留窗口 30 天 |
 | ⑨ | `AutoRecordNotifyScheduler.schedule(billId)` → `AutoRecordNotifyReceiver` → `AutoRecordNotifier.notify(...)` | 账单提交后**延迟 1 秒**再由闹钟触发发送：避开微信/支付宝自身的支付通知，同时借闹钟唤醒提高后台投递成功率。只对 `Parsed` 调度；发送时重新读账单并检查 `notifyEnabled`（1 秒内被删/被关就不发）。标题由方向/金额/来源拼成，正文用 `bill.note`（清洗后的通知原文） |
 
 返回值 `IngestResult` 由监听服务交给 `NotificationScanLog`（「设置 → 自动记账 → 通知自检」展示），仅在可调试包额外写 Logcat；它也是判断“到底发生了哪一步”的最快入口，排查时可以先在这里打日志。
@@ -1141,7 +1149,7 @@ pendingEvents()  ──▶ UnrecognizedScreen
         │
         ▼
 ReminderScheduler.reschedule()
-        │  关闭状态 → cancel() 并 return
+        │  待归类提醒与 AI 漏记提醒都不需要 → cancel() 并 return
         │  ReminderPlan.nextTriggerAt(now, hour, minute) → 触发时刻
         ▼  setExactAndAllowWhileIdle（拿不到精确闹钟时降级 setAndAllowWhileIdle）
 AlarmManager ──到点──▶ DailyReminderReceiver.onReceive
@@ -1149,10 +1157,11 @@ AlarmManager ──到点──▶ DailyReminderReceiver.onReceive
         ▼
 DailyReminderRunner.run(now)
         │  ① scheduler.reschedule(now)     ← 先排下一天，异常时链条不断
-        │  ② 开关关闭 → return
-        │  ③ pendingBills().first().size == 0 → notifier.cancel()，return
-        │  ④ shouldNotifyToday(lastRemindDate, today) == false → return
-        │  ⑤ notifier.notifyPendingCount(n) == true → settings.lastRemindDate = today
+        │  ② 排 AI 漏记 Worker（runCatching，放在所有 return 之前，见 14.7）
+        │  ③ 开关关闭 → return
+        │  ④ pendingBills().first().size == 0 → notifier.cancel()，return
+        │  ⑤ shouldNotifyToday(lastRemindDate, today) == false → return
+        │  ⑥ notifier.notifyPendingCount(n) == true → settings.lastRemindDate = today
         ▼
 通知「有 N 笔账单待归类」──点击──▶ MainActivity(EXTRA_START_ROUTE = pending)
                                       └─ UconomyApp 导航到待归类页
@@ -1164,7 +1173,7 @@ DailyReminderRunner.run(now)
 
 | 函数 | 作用 / 在工作流中的位置 |
 | --- | --- |
-| `ReminderScheduler.reschedule(now)` | 排下一次；`!enabled || !remindEnabled` 时改为 `cancel()` |
+| `ReminderScheduler.reschedule(now)` | 排下一次；待归类提醒（`enabled && remindEnabled`）与 AI 漏记提醒（构造时传入的 `extraReminderNeeded`）**都不需要**时才 `cancel()`——只开 AI 漏记也要保留闹钟 |
 | `ReminderScheduler.cancel()` | 取消同一个 `REQUEST_CODE` 的闹钟（固定 3001，重复排只会覆盖） |
 | `ReminderPlan.nextTriggerAt(now, hour, minute, zone)` | 纯函数，返回**严格大于** now 的下一个本地 hh:mm；今天已过点则排到明天 |
 | `ReminderPlan.shouldNotifyToday(lastRemindDate, todayDate)` | 当天是否还需要提醒（防一天多次） |
@@ -1181,7 +1190,7 @@ DailyReminderRunner.run(now)
 | `ReminderNotifier.cancel()` | 待归类清零时撤掉通知栏里的旧提醒 |
 | `BootReceiver.onReceive` | `BOOT_COMPLETED` / `MY_PACKAGE_REPLACED` / `TIME_SET` / `TIMEZONE_CHANGED` → `reschedule()` |
 | `UconomyApplication.onCreate` | 冷启动补一次重排（部分 ROM 会拦截开机广播） |
-| `SettingsViewModel.onEvent` | 三个与提醒相关的设置项写完后立刻 `reschedule()`；监听对象与记账通知开关**不**重排 |
+| `SettingsViewModel.onEvent` | 自动记账总开关 / 每日提醒开关 / 提醒时间、AI 总开关 / 漏记提醒 / 隐私同意写完后立刻 `reschedule()`；监听对象与记账通知开关**不**重排 |
 
 ### 13.6 状态与不变量（改动时必须保持）
 
@@ -1264,7 +1273,7 @@ val dedupeKey = "${incoming.notificationKey}|$postedTime"
 
 **原因二：真实文案是「已支￥0.01」，"已支"不含"支付/付款"。**
 
-方向判定只认 `付款|支付|消费|扣款|支出|转出|已付`，这条会被判成「无法识别」。
+当时方向判定只认 `付款|支付|消费|扣款|支出|转出|已付`，这条会被判成「无法识别」。
 修复：`EXPENSE_KEYWORDS` 增加 `已支`。
 
 **曾经误判的说法**：早期认为「应用在前台时微信不发系统通知」。

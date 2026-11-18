@@ -51,10 +51,10 @@ class UconomyNotificationListenerService : NotificationListenerService() {
                 .onFailure { Log.w(TAG, "处理通知失败：${incoming.notificationKey}", it) }
                 .getOrNull()
             // 自检记录：回答「这条支付通知到底有没有到达、被判成了什么」。
-            // 只在可调试包输出原文到 Logcat；自检记录本身只留最近 10 条并截断。
+            // 只在可调试包输出原文到 Logcat；自检记录本身只留最近 30 条并截断。
             NotificationScanLog.record(this@UconomyNotificationListenerService, incoming, result)
             // 只有真的新建了账单才通知：Duplicate/NeedsManual 等分支不该打扰用户。
-            // 延迟 3 秒再由闹钟触发发送：既避开微信/支付宝自身的支付通知，
+            // 延迟 1 秒再由闹钟触发发送：既避开微信/支付宝自身的支付通知，
             // 也让发送发生在系统唤醒应用的时刻，后台更不容易被 ROM 暂缓。
             if (result is IngestResult.Parsed && container.autoRecordSettings.current.notifyEnabled) {
                 runCatching {

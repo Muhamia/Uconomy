@@ -67,7 +67,7 @@
             android:name=".notification.DailyReminderReceiver"
             android:exported="false" />
 
-        <!-- 记账通知延迟 3 秒的闹钟落点：只由本应用的 PendingIntent 触发。 -->
+        <!-- 记账通知延迟 1 秒的闹钟落点：只由本应用的 PendingIntent 触发。 -->
         <receiver
             android:name=".notification.AutoRecordNotifyReceiver"
             android:exported="false" />
