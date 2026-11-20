@@ -16,6 +16,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import com.uconomy.data.ai.SettingsGuide
 import com.uconomy.data.model.PendingAction
 import java.time.Instant
 import java.time.ZoneId
@@ -30,6 +31,9 @@ private val cardTimeFormat: DateTimeFormatter =
  *
  * 为什么金额可以改、分类不能改：金额是模型幻觉最高发的地方（AA、折扣、多笔合计），
  * 分类错了用户可以直接忽略卡片重说一句；把分类选择器搬进聊天气泡会让交互过重。
+ *
+ * 设置卡片（`type = setting`）是另一种语义：只改一个开关/时间，没有可编辑字段，
+ * 所以只给「忽略 / 确认修改」，避免打开账单编辑表单。
  */
 @Composable
 fun PendingActionCard(
@@ -40,10 +44,18 @@ fun PendingActionCard(
     onRequestDelete: () -> Unit,
 ) {
     val isDelete = action.type == PendingAction.TYPE_DELETE
+    val isSetting = action.isSetting
     val container = when {
         !action.isPending -> MaterialTheme.colorScheme.surfaceVariant
         isDelete -> MaterialTheme.colorScheme.errorContainer
+        isSetting -> MaterialTheme.colorScheme.tertiaryContainer
         else -> MaterialTheme.colorScheme.secondaryContainer
+    }
+    val headerColor = when {
+        !action.isPending -> MaterialTheme.colorScheme.onSurfaceVariant
+        isDelete -> MaterialTheme.colorScheme.onErrorContainer
+        isSetting -> MaterialTheme.colorScheme.onTertiaryContainer
+        else -> MaterialTheme.colorScheme.onSecondaryContainer
     }
 
     Card(
@@ -56,11 +68,7 @@ fun PendingActionCard(
             Text(
                 text = titleOf(action),
                 style = MaterialTheme.typography.labelLarge,
-                color = if (isDelete && action.isPending) {
-                    MaterialTheme.colorScheme.onErrorContainer
-                } else {
-                    MaterialTheme.colorScheme.onSecondaryContainer
-                },
+                color = headerColor,
             )
 
             action.amount?.let { amount ->
@@ -72,10 +80,15 @@ fun PendingActionCard(
             }
 
             val details = buildList {
-                action.category?.takeIf { it.isNotBlank() }?.let { add(it) }
-                action.time?.let { add(formatTime(it)) }
-                if (action.note.isNotBlank()) add(action.note)
-                if (action.type == PendingAction.TYPE_DELETE) add("账单 #${action.billId}")
+                if (isSetting) {
+                    add(SettingsGuide.cardLine(action.settingKey, action.settingValue))
+                    if (action.note.isNotBlank()) add(action.note)
+                } else {
+                    action.category?.takeIf { it.isNotBlank() }?.let { add(it) }
+                    action.time?.let { add(formatTime(it)) }
+                    if (action.note.isNotBlank()) add(action.note)
+                    if (action.type == PendingAction.TYPE_DELETE) add("账单 #${action.billId}")
+                }
             }
             if (details.isNotEmpty()) {
                 Text(
@@ -87,10 +100,10 @@ fun PendingActionCard(
 
             when {
                 !action.isPending -> Text(
-                    text = if (action.status == PendingAction.STATUS_CONFIRMED) {
-                        "已记账"
-                    } else {
-                        "已忽略"
+                    text = when {
+                        action.status != PendingAction.STATUS_CONFIRMED -> "已忽略"
+                        isSetting -> "已应用"
+                        else -> "已记账"
                     },
                     style = MaterialTheme.typography.labelLarge,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -103,6 +116,17 @@ fun PendingActionCard(
                 ) {
                     TextButton(onClick = onDismiss) { Text("保留") }
                     OutlinedButton(onClick = onRequestDelete) { Text("删除") }
+                }
+
+                isSetting -> Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    TextButton(onClick = onDismiss) { Text("忽略") }
+                    OutlinedButton(onClick = onConfirm, modifier = Modifier.weight(1f)) {
+                        Text("确认修改")
+                    }
                 }
 
                 else -> Row(
@@ -125,6 +149,7 @@ private fun titleOf(action: PendingAction): String = when (action.type) {
     PendingAction.TYPE_ADD -> if (action.isIncome == true) "准备记一笔收入" else "准备记一笔支出"
     PendingAction.TYPE_UPDATE -> "准备修改这条账单"
     PendingAction.TYPE_DELETE -> "准备删除这条账单"
+    PendingAction.TYPE_SETTING -> "准备修改设置"
     else -> "待确认操作"
 }
 

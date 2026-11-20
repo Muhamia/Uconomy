@@ -50,7 +50,8 @@ sealed interface ChatEvent {
  * 职责：
  * - 会话与消息的读写（UI 只依赖这里）；
  * - 把一次用户输入跑成「模型回答 + 待确认卡片」；
- * - 用户确认卡片时，**通过 `LedgerRepository`** 落库（校验、去重、统计口径全部复用）；
+ * - 用户确认卡片时，账目**通过 `LedgerRepository`** 落库，设置**通过 `SettingsGateway`** 写入
+ *   （校验、去重、统计口径全部复用）；
  * - 把 token 用量累加进设置。
  *
  * 不直接暴露 DAO，也不让 UI 触碰 `ChatEngine`。
@@ -65,6 +66,7 @@ class AiRepository(
     private val compressor: Compressor? = null,
     private val zone: ZoneId = ZoneId.systemDefault(),
     private val now: () -> Long = { System.currentTimeMillis() },
+    private val settingsGateway: SettingsGateway? = null,
 ) {
 
     private val database = db
@@ -382,6 +384,21 @@ class AiRepository(
                 val billId = action.billId
                     ?: throw UconomyException.InvalidArgument("卡片缺少账单 id")
                 ledger.delete(billId)
+            }
+
+            PendingAction.TYPE_SETTING -> {
+                val gateway = settingsGateway
+                    ?: throw UconomyException.InvalidArgument("设置功能不可用")
+                val key = action.settingKey?.takeIf { it.isNotBlank() }
+                    ?: throw UconomyException.InvalidArgument("卡片缺少设置项")
+                val value = action.settingValue
+                    ?: throw UconomyException.InvalidArgument("卡片缺少设置值")
+                gateway.apply(key, value).getOrElse { error ->
+                    // 网关已经用 UconomyException 表达可预期错误（值非法、未同意隐私），原样上抛；
+                    // 其他异常统一包成 InvalidArgument，让卡片内联显示而不是闪退。
+                    throw (error as? UconomyException
+                        ?: UconomyException.InvalidArgument(error.message ?: "修改设置失败"))
+                }
             }
 
             else -> throw UconomyException.InvalidArgument("未知的卡片类型：${action.type}")

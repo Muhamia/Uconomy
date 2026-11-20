@@ -18,12 +18,21 @@ import org.junit.Test
 class ToolRegistryTest {
 
     @Test
-    fun `恰好十一个工具且名称唯一`() {
+    fun `恰好十三个工具且名称唯一`() {
         val names = ToolRegistry.specs.map { it.function.name }
 
-        assertEquals(11, names.size)
+        assertEquals(13, names.size)
         assertEquals(names.size, names.toSet().size)
-        assertTrue(names.containsAll(listOf(ToolRegistry.LIST_BILLS, ToolRegistry.WRITE_MEMORY)))
+        assertTrue(
+            names.containsAll(
+                listOf(
+                    ToolRegistry.LIST_BILLS,
+                    ToolRegistry.WRITE_MEMORY,
+                    ToolRegistry.GET_SETTINGS,
+                    ToolRegistry.PROPOSE_SETTING,
+                ),
+            ),
+        )
     }
 
     @Test

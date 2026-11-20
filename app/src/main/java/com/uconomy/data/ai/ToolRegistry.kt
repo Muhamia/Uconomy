@@ -27,6 +27,8 @@ internal object ToolRegistry {
     const val SEARCH_BILLS = "search_bills"
     const val LIST_CATEGORIES = "list_categories"
     const val SPENDING_HABITS = "spending_habits"
+    const val GET_SETTINGS = "get_settings"
+    const val PROPOSE_SETTING = "propose_setting"
     const val PROPOSE_ADD_BILL = "propose_add_bill"
     const val PROPOSE_UPDATE_BILL = "propose_update_bill"
     const val PROPOSE_DELETE_BILL = "propose_delete_bill"
@@ -126,6 +128,39 @@ internal object ToolRegistry {
                         "days" to integerProperty("可选：统计窗口天数，默认 14，范围 7–90"),
                     ),
                     required = emptyList(),
+                ),
+            ),
+        ),
+        ToolSpec(
+            function = FunctionSpec(
+                name = GET_SETTINGS,
+                description = "读取应用当前设置（开关、启动页、提醒时间、模型与 Key 是否已配置）" +
+                    "以及可修改项清单。用户问「我现在开了什么」「怎么设置」时先调用它，" +
+                    "按真实值回答，不要猜测。",
+                parameters = objectSchema(
+                    properties = emptyMap(),
+                    required = emptyList(),
+                ),
+            ),
+        ),
+        ToolSpec(
+            function = FunctionSpec(
+                name = PROPOSE_SETTING,
+                description = "准备修改一个设置项，会生成待用户确认的卡片；用户点确认后才真正生效。" +
+                    "只支持 get_settings 返回的可修改项。key 与 value 必须严格按清单填写；" +
+                    "API Key、通知使用权、隐私同意、分类管理不能代改，只能引导用户。",
+                parameters = objectSchema(
+                    properties = mapOf(
+                        "key" to enumProperty(
+                            "要修改的设置项，必须取自 get_settings 的 editable_keys",
+                            SettingsGuide.settings.map { it.key },
+                        ),
+                        "value" to stringProperty(
+                            "新值：开关用 true / false；启动页用 home / chat；提醒时间用 HH:mm（如 20:00）",
+                        ),
+                        "reason" to stringProperty("可选：一句话说明为什么要改，会显示在确认卡片上"),
+                    ),
+                    required = listOf("key", "value"),
                 ),
             ),
         ),

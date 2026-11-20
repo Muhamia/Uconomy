@@ -3,12 +3,14 @@
 import android.content.Context
 import com.uconomy.data.ai.AiRepository
 import com.uconomy.data.ai.AiSettings
+import com.uconomy.data.ai.AndroidSettingsGateway
 import com.uconomy.data.ai.ChatClient
 import com.uconomy.data.ai.ChatEngine
 import com.uconomy.data.ai.Compressor
 import com.uconomy.data.ai.OpenAiChatClient
 import com.uconomy.data.ai.MemoryStore
 import com.uconomy.data.ai.SecretStore
+import com.uconomy.data.ai.SettingsGateway
 import com.uconomy.data.ai.ToolExecutor
 import com.uconomy.data.local.UconomyDatabase
 import com.uconomy.data.repository.LedgerRepository
@@ -110,6 +112,21 @@ class AppContainer(context: Context) {
     val chatClient: ChatClient by lazy { OpenAiChatClient(aiSettings, secretStore) }
 
     /**
+     * AI 修改设置的出口：读当前快照、写单个键，并在影响提醒时立刻重排闹钟。
+     *
+     * 与设置页共用同一批 SharedPreferences 实例，所以 AI 改完开关后，
+     * 已经打开的设置页会通过 `StateFlow` 自动刷新，不会出现两份不一致的状态。
+     */
+    val settingsGateway: SettingsGateway by lazy {
+        AndroidSettingsGateway(
+            aiSettings = aiSettings,
+            autoSettings = autoRecordSettings,
+            hasApiKey = { secretStore.hasKey() },
+            reschedule = { reminderScheduler.reschedule() },
+        )
+    }
+
+    /**
      * 对话域入口。和 [ledgerRepository] 一样只创建一次：
      * 它持有 DAO 与引擎，重复创建会让 Room 的 Flow 各自监听不同实例。
      */
@@ -119,9 +136,13 @@ class AppContainer(context: Context) {
             ledger = ledgerRepository,
             settings = aiSettings,
             secrets = secretStore,
-            engine = ChatEngine(chatClient, ToolExecutor(ledgerRepository, memoryStore)),
+            engine = ChatEngine(
+                chatClient,
+                ToolExecutor(ledgerRepository, memoryStore, settings = settingsGateway),
+            ),
             memoryStore = memoryStore,
             compressor = Compressor(chatClient),
+            settingsGateway = settingsGateway,
         )
     }
 }

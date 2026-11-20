@@ -4,7 +4,7 @@
 > 严格遵循 Android 官方 [应用架构指南](https://developer.android.google.cn/topic/architecture?hl=zh-cn)：
 > UI 只调用 Repository 的公开函数，不直接碰数据库。
 >
-> 当前进度：传统记账、通知自动记账、每日归类提醒均已完成；**AI 对话（Agent）全部落地**——抽屉「AI 对话」、多会话、流式回答、11 个工具、待确认卡片（金额/分类/时间/备注可编辑，可在卡片内新建分类）、**截图识别记账（多模态）**、长期记忆与手动压缩、漏记提醒 Worker、API Key 加密配置；通知自动记账每生成一笔会发一条「已生成一笔自动记账」通知。
+> 当前进度：传统记账、通知自动记账、每日归类提醒均已完成；**AI 对话（Agent）全部落地**——抽屉「AI 对话」、多会话、流式回答、13 个工具、待确认卡片（金额/分类/时间/备注可编辑，可在卡片内新建分类）、**设置问答与设置代改（确认卡片）**、**截图识别记账（多模态）**、长期记忆与手动压缩、漏记提醒 Worker、API Key 加密配置；通知自动记账每生成一笔会发一条「已生成一笔自动记账」通知。
 > 首页饼图与折线图支持点击放大查看（折线图可切换收入/支出、每个点显示金额）；AI 的细节与边界见 [第 14 章](#14-ai-对话agent)。
 >
 > **要改自动记账 / 提醒相关代码，直接看 [第 13 章](#13-自动记账通知录入--待归类--每日提醒)**: 那里按调用顺序列了每个函数的作用与它在工作流中的位置。
@@ -48,13 +48,13 @@
 | 统计             | 首页展示收支合计与结余、饼图分类占比、折线图趋势（自动补齐空桶）；图表可点击放大，折线图每个点显示金额 |
 | 通知自动记账     | 读取微信/支付宝支付通知 → 生成「待归类」账单（含前台支付）；解析不出金额的落「无法识别」；每生成一笔延迟 1 秒发一条「已生成一笔自动记账」通知 |
 | 每日归类提醒     | 到点若有待归类账单则发一条汇总通知，点击直达待归类页     |
-| AI 对话（可选）  | 抽屉「AI 对话」：自然语言记账（先出待确认卡片，卡片编辑可新建分类）、查账 / 归因 / 消费习惯、长期记忆、手动压缩；可整体关闭 |
+| AI 对话（可选）  | 抽屉「AI 对话」：自然语言记账（先出待确认卡片，卡片编辑可新建分类）、查账 / 归因 / 消费习惯、**设置问答与代改（先出卡片）**、长期记忆、手动压缩；可整体关闭 |
 | AI 截图记账      | 从相册选一张支付/账单截图 → 视觉模型识别时间、金额、商户 → 生成同样的待确认卡片（多笔各一张）；截图不入库，发送后询问是否删除原图 |
 | AI 漏记提醒      | 每天最多一次：按消费习惯判断今天是否漏记，模型只负责措辞，失败用模板兜底 |
 | 功能未开启提示   | 冷启动时若「自动记账」与「AI 对话」未开启（其一或全部），弹窗提示缺失项：关闭 / 不再显示（永久生效）/ 去设置 |
 
 **设计原则**：同一份数据 + 同一组参数 = 确定的结果；后端不格式化金额、不弹提示、不保存展示状态（排序偏好、图表类型都由 UI 决定）。
-**AI 边界**：AI 只调 `LedgerRepository` 的公开函数，写账目一律先出卡片、由用户确认；关闭 AI 后入口隐藏、后台不跑、零网络。
+**AI 边界**：AI 只调 `LedgerRepository` 与 `SettingsGateway` 的公开函数，写账目 / 改设置一律先出卡片、由用户确认；关闭 AI 后入口隐藏、后台不跑、零网络。
 截图记账同样遵守这条边界：图片只在本轮回传一次，不写进账单、会话记录或本地文件。
 
 ---
@@ -177,10 +177,12 @@ AI 层与记账层**并列而不是叠在上面**，它多了一个出口（网�
 ```
 ui/chat ──▶ AiRepository ──▶ ChatEngine ──▶ ChatClient（OkHttp / SSE，唯一网络出口）
                  │                 └──▶ ToolExecutor ──▶ LedgerRepository ──▶ DAO
+                 │                                └──▶ SettingsGateway ──▶ AiSettings / AutoRecordSettings
                  └──▶ AiChatDao（会话与消息，独立于账单表）
 ```
 
 - AI **不碰 DAO**：读账走 `LedgerRepository`，写账由 `AiRepository.confirmAction` 调 `LedgerRepository.add/update/delete`；
+- 设置代改同样只经网关：`get_settings` 读当前快照，`propose_setting` 只产出卡片，确认时由 `AiRepository.confirmAction` 调 `SettingsGateway.apply`；网关与设置页共用同一份配置，影响提醒的键会立即重排闹钟；
 - 会话与消息存 `ai_sessions` / `ai_messages`，与 `bills` 完全分离，删会话不影响账目；
 - 关掉 AI 开关后，`ui/chat` 入口隐藏、`DailyReminderRunner` 不排 Worker、`AiRepository.send` 直接返回，网络出口不会被触达；
 - 截图记账不改链路：`ScreenshotEncoder` 把图压成 data URL，`AiRepository.sendImage` 只在本轮 user 消息上带图，出口仍是 `ChatClient`。
@@ -200,7 +202,7 @@ AlarmManager ──▶ notification/DailyReminderReceiver ──▶ DailyReminde
 Architecture 文档要求数据层作为「唯一可信数据源（SSOT）」暴露给 UI。记账数据只属于本机用户，没有多端同步需求（设计书未要求联网），因此：
 
 - **没有**自建 REST API、没有服务器、没有账号体系——账目数据只在本机；AI 对话是客户端直连第三方模型，不属于本项目后端；
-- Repository 的公开函数就是"接口契约"，设计书第 3 章定义的签名保持不变。结构性扩展集中在四处：分类图标 `emoji`（`Category.emoji`、`addCategory` / `updateCategoryEmoji`，随数据库 v3 引入；合法性判定集中在 `EmojiIcon`，与 UI 共用）；通知自动记账（`Bill.appSource`、`notification_events` 表、`ingestNotification` 等新函数，见[第 13 章](#13-自动记账通知录入--待归类--每日提醒)）；关键字搜索（`searchBills(range, keyword)` + 纯函数 `BillSearch`，见 [5.3](#53-查询返回-flow数据变化自动重发) / [10.10](#1010-调整搜索匹配规则)）；AI 对话（`ai_sessions` / `ai_messages` 两张表、`AiRepository` 与 11 个工具，含截图识别的 `ChatMessage.imageDataUrl` + `ScreenshotEncoder`，见[第 14 章](#14-ai-对话agent) 与 [14.10](#1410-截图记账多模态)）；
+- Repository 的公开函数就是"接口契约"，设计书第 3 章定义的签名保持不变。结构性扩展集中在四处：分类图标 `emoji`（`Category.emoji`、`addCategory` / `updateCategoryEmoji`，随数据库 v3 引入；合法性判定集中在 `EmojiIcon`，与 UI 共用）；通知自动记账（`Bill.appSource`、`notification_events` 表、`ingestNotification` 等新函数，见[第 13 章](#13-自动记账通知录入--待归类--每日提醒)）；关键字搜索（`searchBills(range, keyword)` + 纯函数 `BillSearch`，见 [5.3](#53-查询返回-flow数据变化自动重发) / [10.10](#1010-调整搜索匹配规则)）；AI 对话（`ai_sessions` / `ai_messages` 两张表、`AiRepository` 与 13 个工具（含设置问答与代改），含截图识别的 `ChatMessage.imageDataUrl` + `ScreenshotEncoder`，见[第 14 章](#14-ai-对话agent) 与 [14.10](#1410-截图记账多模态)）；
 - 将来若要做云同步，只需在 Repository 下方增加 `RemoteDataSource`，UI 层代码不用改。
 
 ### 3.3 单向数据流（UDF）配合方式
@@ -220,7 +222,7 @@ app/src/main/java/com/uconomy/
 ├── UconomyApplication.kt            # 应用入口：持有 AppContainer
 ├── MainActivity.kt                  # 唯一 Activity：建立 Compose 内容树 + 通知跳转时清理本应用通知
 ├── di/
-│   └── AppContainer.kt              # 手工 DI：Database / Repository / 自动记账与 AI 设置 / 提醒调度（懒加载单例）
+│   └── AppContainer.kt              # 手工 DI：Database / Repository / 自动记账与 AI 设置 / 设置网关 / 提醒调度（懒加载单例）
 ├── data/
     ├── model/                       # 领域模型（不依赖 Android / Room）
     │   ├── Bill.kt                  # 账单 + source/status/appSource 常量
@@ -254,11 +256,13 @@ app/src/main/java/com/uconomy/
     │   ├── SecretStore.kt           # Keystore AES-GCM 加密的 API Key
     │   ├── ChatProtocol.kt          # OpenAI 兼容 DTO + SSE 解析 + tool_calls 合并
     │   ├── ChatClient.kt            # OkHttp 流式请求 / 测试连接
-    │   ├── ToolRegistry.kt          # 暴露给模型的工具 schema
-    │   ├── ToolExecutor.kt          # 读直连仓库，写只产出待确认卡片
-    │   ├── ContextBuilder.kt        # system + 摘要 + 最近 10 条（保护工具调用完整性）
+    │   ├── ToolRegistry.kt          # 暴露给模型的工具 schema（含 get_settings / propose_setting）
+    │   ├── ToolExecutor.kt          # 读直连仓库与设置快照，写只产出待确认卡片
+    │   ├── SettingsGuide.kt         # 设置知识库 + 可代改键 + 跳转标记 + API Key 教程
+    │   ├── SettingsGateway.kt       # 设置读写接口与 Android 实现（写后重排提醒）
+    │   ├── ContextBuilder.kt        # system（含设置目录）+ 摘要 + 最近 10 条（保护工具调用完整性）
     │   ├── ChatEngine.kt            # 工具循环（最多 5 轮）
-    │   ├── AiRepository.kt          # 对话域唯一入口（发送 / 卡片确认 / 压缩 / 卡片内新建分类）
+    │   ├── AiRepository.kt          # 对话域唯一入口（发送 / 卡片确认 / 设置确认 / 压缩 / 卡片内新建分类）
     │   ├── AiMemory.kt              # 长期记忆文件（4KB 上限、备份与撤销）
     │   ├── Compressor.kt            # 手动压缩：调模型生成摘要
     │   ├── HabitAnalyzer.kt         # 纯函数：消费习惯（≥7 天 / ≥70% / 日均≥1）
@@ -300,10 +304,10 @@ app/src/main/java/com/uconomy/
     ├── editbill/                    # 编辑记账：改分类/金额/时间/备注，可直接删除（账单页、首页条目进入）
     ├── categories/                  # 分类管理：预设与自定义分类均可改名/换图标/删除，图标支持自定义输入 emoji
     ├── chat/                        # AI 对话
-    │   ├── ChatScreen.kt            # 消息流 + 卡片 + 工具链 + 摘要气泡 + 截图入口
+    │   ├── ChatScreen.kt            # 消息流 + 卡片 + 工具链 + 摘要气泡 + 截图入口 + 设置跳转 / 「或」
     │   ├── ChatViewModel.kt         # 会话 / 发送 / 卡片 / 压缩状态 / 卡片内新建分类
     │   ├── SessionDrawer.kt         # 右侧会话抽屉
-    │   ├── PendingActionCard.kt     # 待确认卡片
+    │   ├── PendingActionCard.kt     # 待确认卡片（账单 / 设置变更）
     │   ├── ActionEditSheet.kt       # 卡片编辑表单（金额 / 分类 / 时间 / 备注，可新建分类）
     │   ├── ScreenshotDeleter.kt     # 删除原图：picker Uri → MediaStore Uri + 系统删除请求
     │   ├── AiConfigScreen.kt        # API 配置页
@@ -343,11 +347,13 @@ app/src/test/java/com/uconomy/
 │   ├── AiSettingsTest.kt                # 默认值 / 持久化 / token 累加
 │   ├── SecretStoreTest.kt               # 加密存取 / 掩码 / 清除
 │   ├── SseParserTest.kt                 # SSE 分片与 tool_calls 合并
-│   ├── ToolRegistryTest.kt              # 工具 schema 契约
-│   ├── ToolExecutorTest.kt              # 读工具查库、写工具不落库
-│   ├── ContextBuilderTest.kt            # 记忆 / 摘要 / 历史裁剪
+│   ├── ToolRegistryTest.kt              # 工具 schema 契约（13 个）
+│   ├── ToolExecutorTest.kt              # 读工具查库、写工具不落库、设置工具只出卡片
+│   ├── ContextBuilderTest.kt            # 记忆 / 摘要 / 历史裁剪 / 设置目录注入
 │   ├── ChatEngineTest.kt                # 工具循环与卡片聚合
-│   ├── AiRepositoryTest.kt              # 发消息 / 确认 / 压缩 / 删除会话
+│   ├── AiRepositoryTest.kt              # 发消息 / 确认（账单与设置）/ 压缩 / 删除会话
+│   ├── SettingsGuideTest.kt             # 设置目录 / 值规范化 / 跳转标记 / 卡片文案
+│   ├── AndroidSettingsGatewayTest.kt    # 写设置 / 重排提醒 / 拒绝未同意隐私与非法值
 │   ├── HabitAnalyzerTest.kt             # 习惯阈值
 │   ├── MissedRecordPlannerTest.kt       # 今天是否提醒
 │   ├── MemoryStoreTest.kt               # 4KB 上限 / 撤销 / 清空
@@ -379,7 +385,7 @@ app/schemas/                          # Room 导出的 schema 契约快照（当
 
 ## 5. API 契约总览
 
-所有**记账**函数都在 `com.uconomy.data.repository.LedgerRepository` 中；**AI 对话**域的入口是 `com.uconomy.data.ai.AiRepository`（会话、发送、卡片确认、压缩，见[第 14 章](#14-ai-对话agent)）。
+所有**记账**函数都在 `com.uconomy.data.repository.LedgerRepository` 中；**AI 对话**域的入口是 `com.uconomy.data.ai.AiRepository`（会话、发送、卡片确认（账单与设置）、压缩，见[第 14 章](#14-ai-对话agent)）。
 设计书第 3 章列出的函数签名与原文一致；
 非设计书扩展（`searchBills`、通知自动记账相关函数）在各自小节单独标注。
 时间一律为**毫秒时间戳**，金额一律为**元（Double）**，后端不做任何格式化或符号处理。
@@ -750,9 +756,11 @@ AI：`ToolExecutorTest` 31 / `AiRepositoryTest` 20 / `SseParserTest` 11 / `Conte
 | `AiSettingsTest`               | 默认值（AI 关、漏记提醒开、启动页首页）、写入后立即可读、跨实例持久化、识图模型留空回退、未知启动页回退、`chatCompletionsUrl` 兼容尾斜杠、空白 `baseUrl` / `model` 回退、token 用量按轮累加、`lastMissedRemindDate` 不进入配置快照 |
 | `SecretStoreTest`              | 保存后原样读回、落盘是密文、掩码只露前三位与后四位、过短 Key 整体隐藏、保存空白等价清除、解不开的密文按未配置处理 |
 | `SseParserTest`                | 文本增量、`[DONE]`、usage 帧、`tool_calls` 按 index 合并（含缺 id、name 拆片）、非法 JSON 不抛异常 |
-| `ToolRegistryTest`             | 恰好 11 个工具且名称唯一、写工具都以 `propose_` 开头、每个工具的 schema 有类型与描述、`required` 都出现在 `properties` 里、trend 粒度是受限枚举、日期字段描述统一写 `YYYY-MM-DD` |
-| `ToolExecutorTest`             | 读工具查真实库、写工具只产出卡片不落库、分类/金额/备注/日期校验、错误转 tool 结果 |
-| `ContextBuilderTest`           | system prompt 内容、记忆与摘要注入、只保留最近 10 条、裁剪不切断工具往返、半截记录整段丢弃、截图只挂在最后一条用户消息上且纯文本不注入截图规则 |
+| `ToolRegistryTest`             | 恰好 13 个工具且名称唯一、账单写工具都以 `propose_` 开头、每个工具的 schema 有类型与描述、`required` 都出现在 `properties` 里、trend 粒度是受限枚举、日期字段描述统一写 `YYYY-MM-DD` |
+| `ToolExecutorTest`             | 读工具查真实库、写工具只产出卡片不落库、分类/金额/备注/日期校验、`get_settings` 返回当前值、`propose_setting` 只出卡片且规范化设置值、错误转 tool 结果 |
+| `ContextBuilderTest`           | system prompt 内容（含设置目录与跳转协议）、记忆与摘要注入、只保留最近 10 条、裁剪不切断工具往返、半截记录整段丢弃、截图只挂在最后一条用户消息上且纯文本不注入截图规则 |
+| `SettingsGuideTest`            | 设置目录覆盖四类入口、布尔/时间/枚举规范化、跳转标记解析与去重、卡片文案、DeepSeek 获取 Key 教程 |
+| `AndroidSettingsGatewayTest`   | 写设置后快照立刻可读、影响提醒的键触发重排、未同意隐私拒绝开启、非法值与非可改项不落盘 |
 | `ChatEngineTest`               | 纯文本完成、工具往返三段消息、工具报错回给模型、5 轮上限、流式失败、只有卡片时补提示 |
 | `ChatMessageSerializationTest` | 无图时 `content` 仍是字符串、有图时变 `text` + `image_url` 数组、`tool_calls`/`tool_call_id` 形状不变、`ping` 仍是纯文本、截图 data URL 前缀 |
 | `ScreenshotDeleterTest`        | picker Uri 取媒体 id（含省略 authority 的形态）、普通 MediaStore Uri 不被误判、尾部非数字不解析、换算后指向 `content://media/external/images/media/{id}`、非 picker Uri 原样返回 |
@@ -804,16 +812,17 @@ AI 模块已实现，细节见[第 14 章](#14-ai-对话agent)。扩展时按位
 
 | 想改的东西 | 改哪里 |
 | --- | --- |
-| 新增一个工具 | `data/ai/ToolRegistry.kt` 加 spec，`ToolExecutor` 加分支；写操作必须以 `propose_` 开头并返回卡片 |
-| 调整写操作语义 | `ToolExecutor` 只产出 `PendingAction`，落库统一在 `AiRepository.confirmAction` |
+| 新增一个工具 | `data/ai/ToolRegistry.kt` 加 spec，`ToolExecutor` 加分支；写账 / 写设置的工具用 `propose_` 前缀并返回卡片；`write_memory` 例外，只写记忆 |
+| 调整写操作语义 | `ToolExecutor` 只产出 `PendingAction`，账单落库 / 设置写入统一在 `AiRepository.confirmAction` |
 | 调整上下文 | `ContextBuilder`（system prompt、最近 10 条、摘要拼接） |
 | 调整漏记判定 | `HabitAnalyzer`（习惯阈值）+ `MissedRecordPlanner`（今天是否提醒） |
 | 调整记忆 | `MemoryStore`（4KB 上限、备份与撤销） |
 | 调整模型协议 | `ChatProtocol` / `ChatClient`，只做 OpenAI 兼容，不要扩散到其它层 |
 | 调整截图识别 | 体积/画质改 `ScreenshotEncoder`；识别要求改 `ContextBuilder` 里的截图段落；请求形状固定在 `ChatMessageSerializer` |
-| 换识图模型 / 接新的视觉厂商 | `AiConfig.visionModel` + API 配置页的「识图模型」；仍走同一个 `baseUrl` 与 11 个工具 |
+| 换识图模型 / 接新的视觉厂商 | `AiConfig.visionModel` + API 配置页的「识图模型」；仍走同一个 `baseUrl` 与 13 个工具 |
 | 调整「删除原图」行为 | `ScreenshotDeleter`（Uri 换算、系统删除请求）+ `AiConfig.askDeleteScreenshot`（是否询问）+ `ChatViewModel.pendingDeleteUri`（询问与结果状态） |
-| 新增设置项 | `AiSettings` + `AiSettingsScreen`（AI 二级页）加一行，事件走 `SettingsViewModel.onEvent`；涉及闹钟的记得 `reminderScheduler.reschedule()` |
+| 新增设置项 | 在对应的 `AiSettings` / `AutoRecordSettings` 与设置页加一行，事件走 `SettingsViewModel.onEvent`；若要允许 AI 代改，同时加入 `SettingsGuide.settings`（自动进入 `get_settings` / `propose_setting` 的 schema），并在 `SettingsGateway.apply` 写回；涉及闹钟的记得 `reminderScheduler.reschedule()` |
+| 调整设置知识库 | 只改 `SettingsGuide.SETTINGS_KB` 与 `API_KEY_GUIDE`；system prompt、工具描述、确认卡片与跳转按钮都引用同一份常量 |
 
 **不要**让 AI 直接访问 Room，也不要新增绕过 `LedgerRepository` 的写入口——否则校验、去重与统计口径会分叉。
 
@@ -971,8 +980,8 @@ API 配置页与 AI 记忆页从「设置 → AI」进入。
 | 设置     | `settings`             | 一级页只放三个入口（标题 + 说明 + ›，无分组标题）：自动记账、AI、分类管理；分类管理直接进分类页 |
 | 自动记账设置 | `settings/auto_record` | 二级页（顶栏「自动记账」+ 返回）：总开关、通知使用权状态与跳转、通知自检、记账通知（含「支付后收不到通知？」的系统设置指引）、每日提醒开关与时间、监听微信/支付宝 |
 | AI 设置  | `settings/ai`          | 二级页（顶栏「AI」+ 返回）：总开关、启动时打开、漏记提醒、发送截图后询问删除、API 配置、AI 记忆、累计用量、隐私同意 |
-| AI 对话  | `chat?prompt=`         | 多会话（右侧抽屉，可新建/重命名/删除）、流式回答、工具调用链（可展开看参数与结果）、待确认卡片（编辑 / 确认 / 忽略 / 删除二次确认；编辑表单末位「＋自定义」可当场新建分类）、顶栏压缩与新会话；输入栏「截图」从相册选支付截图交给识图模型（多笔各出一张卡片，截图不入库），发送后询问是否删除原图；点击漏记通知进来会带一句预填提问并自动发送 |
-| API 配置 | `ai_config`            | `baseUrl` / `model` / `visionModel`（识图模型，可留空）/ `apiKey`（掩码显示）+ 四个厂商预设 + 测试连接 + 清除 |
+| AI 对话  | `chat?prompt=`         | 多会话（右侧抽屉，可新建/重命名/删除）、流式回答、工具调用链（可展开看参数与结果）、待确认卡片（编辑 / 确认 / 忽略 / 删除二次确认；编辑表单末位「＋自定义」可当场新建分类）、顶栏压缩与新会话；输入栏「截图」从相册选支付截图交给识图模型（多笔各出一张卡片，截图不入库），发送后询问是否删除原图；问「某个设置在哪里」时按设置目录回答，并在气泡下方给出对应设置页的跳转按钮，也可以生成「设置变更」卡片代改开关；未配置 API Key 时显示本地「如何获取 API Key」教程（DeepSeek 示例）；点击漏记通知进来会带一句预填提问并自动发送 |
+| API 配置 | `ai_config`            | `baseUrl` / `model` / `visionModel`（识图模型，可留空）/ `apiKey`（掩码显示）+ 四个厂商预设 + 测试连接 + 清除 + 「如何获取 API Key」教程 |
 | AI 记忆  | `ai_memory`            | 查看 / 编辑 markdown、字节计数、超 4KB 拒绝保存、清空（二次确认）、撤销上次保存 |
 | 应用介绍 | `about`                | 抽屉入口；把随包发布的说明文本（三个章节：基础功能 / 拓展功能 / 特色）按标题·段落·列表排版成长文，离线可读，不联网、不读数据库 |
 | 使用说明QA | `faq`                | 抽屉入口；用与应用介绍相同的长文排版渲染常见问题（自动记账 / AI Agent 两节、共 4 组问与答，问答各成一段），离线可读，不联网、不读数据库 |
@@ -1308,8 +1317,8 @@ val dedupeKey = "${incoming.notificationKey}|$postedTime"
 
 | 约束 | 落点 |
 | --- | --- |
-| AI 只调 Repository | `ToolExecutor` 的读写全部经由 `LedgerRepository` |
-| 写账目必须用户确认 | `propose_*` 工具只产出 `PendingAction`，落库在 `AiRepository.confirmAction` |
+| AI 只调 Repository / SettingsGateway | 读账写账经 `LedgerRepository`，设置读写经 `SettingsGateway`；两者都不碰 DAO |
+| 写操作必须用户确认 | `propose_*` 工具只产出 `PendingAction`（账单或设置），生效在 `AiRepository.confirmAction` |
 | 关闭 AI = 零网络 | 抽屉不显示「AI 对话」、`AiRepository.send` / `sendImage` 直接返回、后台不排 Worker |
 | Key 不出设备 | Android Keystore AES-256-GCM 加密后存 prefs；备份规则排除 `ai_settings.xml` |
 | 模型协议单一 | 只实现 OpenAI Chat Completions 兼容（SSE + `tools`），一套代码覆盖 DeepSeek / 通义 / 华为云 MaaS / Ollama |
@@ -1342,16 +1351,18 @@ ChatScreen ──send(text)──▶ ChatViewModel ──▶ AiRepository.send(s
   7. 发 ChatEvent.Done，UI 由 Room 的 Flow 自动刷新
 ```
 
-`ContextBuilder` 负责拼请求：system（人格 + 当前时间 + 钱包快照 + 分类 + 记忆 + 摘要 + 规则）、
+`ContextBuilder` 负责拼请求：system（人格 + 当前时间 + 钱包快照 + 分类 + 设置目录 + 记忆 + 摘要 + 规则）、
 最近 10 条历史、本轮输入。两个必须处理的边界：
 
 1. 裁剪窗口不能把 assistant 的 `tool_calls` 与对应 `tool` 结果切开（否则服务端 400）；
 2. 进程被杀留下的「只有 tool_calls 没有结果」半截记录，整段丢弃。
 
+设置问答与代改也走同一条链路：system prompt 额外带 `SettingsGuide.SETTINGS_KB`；模型先调 `get_settings`，再用 `propose_setting` 产出 `type=setting` 卡片；用户确认后由 `AiRepository` 调 `SettingsGateway.apply`，不经过 DAO（见 [14.11](#1411-设置问答设置代改与按项跳转)）。
+
 截图记账走的是同一条链路：`ChatScreen`（相册）→ `ScreenshotEncoder` → `AiRepository.sendImage` → 上面的第 2–7 步，
 只是本轮模型换成 `effectiveVisionModel`，user 消息多带一个图片；细节见 [14.10](#1410-截图记账多模态)。
 
-### 14.4 工具清单（11 个）
+### 14.4 工具清单（13 个）
 
 | 工具 | 类型 | 说明 |
 | --- | --- | --- |
@@ -1362,24 +1373,27 @@ ChatScreen ──send(text)──▶ ChatViewModel ──▶ AiRepository.send(s
 | `search_bills` | 读 | 关键字搜备注 / 分类 / 金额 / 日期 |
 | `list_categories` | 读 | 现有分类与图标（防止模型自造分类） |
 | `spending_habits` | 读 | 系统算出的消费习惯（≥7 天数据、≥70% 天数、日均≥1 条） |
+| `get_settings` | 读 | 当前设置值（含 Key 是否已配置、模型名）与可修改项清单 |
+| `propose_setting` | 写 | 生成设置变更卡片；值先规范化校验，用户确认后才落盘 |
 | `propose_add_bill` | 写 | 生成新增卡片；校验金额、分类、备注，日期默认今天 / 历史日期 12:00 |
 | `propose_update_bill` | 写 | 生成修改卡片；只能改金额 / 分类 / 时间 / 备注，不能改收支方向 |
 | `propose_delete_bill` | 写 | 生成删除卡片，必须二次确认 |
 | `write_memory` | 记忆 | 直接写 `ai_memory/profile.md`（4KB 上限），并注入下一轮 system prompt |
 
-写工具全部以 `propose_` 开头，测试会检查这个前缀——它提醒模型「这不是落库，只是准备了一张卡片」。
+涉及账目与设置的写工具全部以 `propose_` 开头（`propose_add_bill` / `propose_update_bill` / `propose_delete_bill` / `propose_setting`）——它提醒模型「这不是立即生效，只是准备了一张卡片」；`write_memory` 是唯一例外，它只写记忆、不碰账目与设置，因此可以直接生效。账单写工具的前缀由测试检查。
 
 ### 14.5 待确认卡片
 
 状态机：`pending → confirmed / dismissed`，随 assistant 消息一起持久化，杀掉进程再回来仍可确认。
 
-- 三种卡片：新增 / 修改（`secondaryContainer`）、删除（`errorContainer`，必须二次确认）；
-- 点「编辑」打开 BottomSheet，可一次改完金额、分类、时间、备注；原分类已被删时会提示重选而不是静默保留；
+- 四种卡片：新增 / 修改（`secondaryContainer`）、删除（`errorContainer`，必须二次确认）、设置变更（`tertiaryContainer`，只改一个开关 / 选项 / 时间，没有编辑）；
+- 点「编辑」打开 BottomSheet，可一次改完金额、分类、时间、备注；原分类已被删时会提示重选而不是静默保留（仅新增 / 修改卡片提供编辑）；
+- 设置卡片只有「忽略 / 确认修改」，确认后显示「已应用」；同一条回答同时给出设置跳转按钮和设置卡片时，两者之间显示「或」；
 - 分类网格列出**全部**预设与自定义分类（`AiRepository.categories` 直接复用记账域口径）；末位「＋自定义」可在表单内新建分类——名称 1–10 字 + emoji 面板/自定义输入，与分类管理页共用 `CategoryCreateDialog` 与 `EmojiIcon` 校验，创建成功后自动选中、网格滚动到新项、BottomSheet 不关闭，已填的金额/时间/备注不丢；
 - 新建分类走 `ChatViewModel.createCategory → AiRepository.addCategory → LedgerRepository.addCategory`，方向固定为卡片自身的收支方向；重名/超长/图标非法等可预期错误以 `Result.failure` 原样显示在对话框内，不会落半条数据；
 - 编辑器只改「值」，不改「语义」：收支方向、卡片类型、目标账单 id 都固定，避免把支出改成收入；
 - 确认失败（分类被删、账单不存在）时保持 `pending` 并提示原因，用户可改后重试；
-- 已确认的卡片显示「已记账」且不可再点，重复确认不会重复写账。
+- 已确认的账单卡片显示「已记账」、设置卡片显示「已应用」，均不可再点；重复确认不会重复写账或重复改设置。
 
 ### 14.6 工具调用链展示
 
@@ -1423,10 +1437,13 @@ ChatScreen ──send(text)──▶ ChatViewModel ──▶ AiRepository.send(s
 | AI 记忆 | 查看 / 编辑 / 清空 / 撤销 `ai_memory/profile.md` |
 | 累计用量 | 只读展示输入/输出 token（仅本机统计） |
 | 隐私同意 | 首次开启时弹一次；未同意不联网 |
+| AI 代改设置 | AI 可对 10 个开关 / 选项 / 时间生成「设置变更」卡片，确认后立即生效；API Key、通知使用权、隐私同意、分类管理只能引导，不能代改（见 [14.11](#1411-设置问答设置代改与按项跳转)） |
 
 ### 14.9 已知边界
 
 - 卡片编辑器不提供收支方向切换与删除目标变更：方向错了请忽略卡片重新描述；
+- 设置卡片不支持编辑：只改一个键，确认后立即生效；改错了重新描述，或到设置页手动修改；
+- AI 只能代改 `SettingsGuide.settings` 列出的 10 项；API Key、通知使用权、隐私同意与分类管理必须由用户自己操作；
 - 不做离线演示兜底，现场演示完全依赖模型服务；
 - 漏记提醒的「今天是否漏记」由本地规则判定，模型只负责措辞；若模型不可用会用模板文案，不会因为网络问题漏提醒；
 - 截图记账依赖模型支持视觉：用 `deepseek-chat` 这类纯文本模型时不会自动降级成本地 OCR，请求会失败并提示去配置页填写识图模型（见 [14.10](#1410-截图记账多模态)）。
@@ -1471,6 +1488,22 @@ AiRepository.sendImage ──▶ runTurn（与文字消息完全同一条路）
 开关在「设置 → AI → 发送截图后询问删除」，默认开；关掉后 `pendingDeleteUri` 根本不会被设置，模型识别照常进行。
 
 失败处理：请求含图片且模型返回 400/422 时，`OpenAiChatClient` 会明确提示「当前模型可能不支持图片输入，请填写识图模型」，避免用户误以为是网络问题。
+
+### 14.11 设置问答、设置代改与按项跳转
+
+**知识库（单一来源）**：`data/ai/SettingsGuide.kt` 的 `SETTINGS_KB` 写清四个入口——自动记账、AI、分类管理、应用介绍 / 使用说明QA——的路径、作用与系统权限边界，`ContextBuilder` 每轮把它拼进 system prompt；`API_KEY_GUIDE` 是没有 Key 时的本地教程（以 DeepSeek 为例：官网注册与实名、创建 Key、粘贴并测试连接）。
+
+**代改边界**：
+
+- 可改 10 项：`ai_enabled`、`ai_start_page`、`ai_missed_reminder`、`ai_ask_delete_screenshot`、`auto_record_enabled`、`auto_record_notify`、`auto_record_remind`、`auto_record_remind_time`、`watch_wechat`、`watch_alipay`；
+- 只能引导：API Key、通知使用权、隐私同意、分类的新增 / 改名 / 图标；
+- 流程与写账一致：`get_settings` 查当前值 → `propose_setting` 出一张 `type = setting` 的卡片 → 用户点「确认修改」→ `AiRepository.applyAction` 调 `SettingsGateway.apply`；影响提醒的键（AI 总开关、漏记提醒、自动记账总开关、每日提醒、提醒时间）写完立刻 `reminderScheduler.reschedule()`，与设置页行为一致；
+- 值先规范化：布尔接受 `true/false`、`开启/关闭`、`on/off`、`1/0` 等写法，时间统一成 `HH:mm`，非法值直接作为工具错误回给模型；目标值与当前值相同则不出卡片；
+- 设置卡片没有「编辑」：改错了直接忽略再描述一次，避免把账单编辑器套到开关上。
+
+**按项跳转**：模型回答设置问题时，在正文末尾单独一行输出 `[[设置页:ai_config]]`；`SettingsGuide.parseJumps` 负责去掉标记并提取合法目标，`ChatScreen` 渲染成「去…页手动修改 / 填写 / 查看」按钮，`UconomyApp` 映射到现有路由（设置 / 自动记账 / AI / API 配置 / AI 记忆 / 分类管理 / 应用介绍 / FAQ）。同一条消息同时有跳转按钮和设置卡片时，两者之间显示「或」；标记写错不会漏到界面上。
+
+**没有 Key 时**：`ChatScreen` 的 `SetupHint` 在 `hasApiKey = false` 时提供「如何获取 API Key」展开区，`AiConfigScreen` 也有同一个入口；教程随包发布，不依赖网络和模型。
 
 ---
 

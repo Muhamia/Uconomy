@@ -10,6 +10,7 @@ import com.uconomy.data.repository.LedgerRepository
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.first
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.add
 import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
@@ -48,6 +49,7 @@ sealed interface ToolOutcome {
  *    由 `AiRepository.confirmAction` 统一做。
  *
  * `write_memory` 是例外：它只写记忆文件，不碰账目，可以直接生效。
+ * `get_settings` 只读；`propose_setting` 与写账工具一样只产出卡片，确认后才真正写设置。
  *
  * 所有可预期错误都转成 `{"error": "..."}` 的 tool 结果回给模型，让它自己纠正或道歉；
  * 只有协程取消会继续向上抛。
@@ -57,6 +59,7 @@ class ToolExecutor(
     private val memory: AiMemory? = null,
     private val zone: ZoneId = ZoneId.systemDefault(),
     private val now: () -> Long = { System.currentTimeMillis() },
+    private val settings: SettingsGateway? = null,
 ) {
 
     private val habitAnalyzer = HabitAnalyzer(zone)
@@ -71,6 +74,8 @@ class ToolExecutor(
             ToolRegistry.SEARCH_BILLS -> searchBills(args)
             ToolRegistry.LIST_CATEGORIES -> listCategories(args)
             ToolRegistry.SPENDING_HABITS -> spendingHabits(args)
+            ToolRegistry.GET_SETTINGS -> getSettings()
+            ToolRegistry.PROPOSE_SETTING -> proposeSetting(args)
             ToolRegistry.PROPOSE_ADD_BILL -> proposeAddBill(args)
             ToolRegistry.PROPOSE_UPDATE_BILL -> proposeUpdateBill(args)
             ToolRegistry.PROPOSE_DELETE_BILL -> proposeDeleteBill(args)
@@ -272,6 +277,118 @@ class ToolExecutor(
         return ToolOutcome.Read(payload.toString())
     }
 
+    // ---- 设置 ----
+
+    /**
+     * 读设置：返回当前值与可修改清单。
+     *
+     * 让模型先查再答，避免它用「大概是开着的」这种猜测回答设置问题。
+     */
+    private fun getSettings(): ToolOutcome {
+        val gateway = settings
+            ?: throw ToolArgumentException("设置功能不可用（未注入 SettingsGateway）")
+        val snapshot = gateway.snapshot()
+
+        val payload = buildJsonObject {
+            put(
+                "current",
+                buildJsonObject {
+                    SettingsGuide.settings.forEach { spec ->
+                        val raw = snapshot[spec.key].orEmpty()
+                        put(
+                            spec.key,
+                            buildJsonObject {
+                                put("label", spec.label)
+                                put("value", raw)
+                                put("display", SettingsGuide.displayValue(spec.key, raw))
+                                put("page", spec.target)
+                            },
+                        )
+                    }
+                    SettingsGuide.readOnlySettings.forEach { spec ->
+                        val raw = snapshot[spec.key].orEmpty()
+                        put(
+                            spec.key,
+                            buildJsonObject {
+                                put("label", spec.label)
+                                put("value", raw)
+                                put("display", SettingsGuide.displayValue(spec.key, raw))
+                                put("page", spec.target)
+                                put("editable", false)
+                            },
+                        )
+                    }
+                },
+            )
+            put("editable_keys", buildJsonArray { SettingsGuide.settings.forEach { add(it.key) } })
+            put(
+                "not_editable",
+                "API Key、通知使用权、隐私同意、分类管理只能由用户自己在界面上操作",
+            )
+            put("hint", "要修改设置请调用 propose_setting，用户确认卡片后才生效。")
+        }
+        return ToolOutcome.Read(payload.toString())
+    }
+
+    /**
+     * 准备改设置：与写账工具一致，只产出卡片。
+     *
+     * 值先按 [SettingsGuide.normalize] 收敛，非法值直接作为工具错误回给模型；
+     * 目标值等于当前值时不出卡片，避免「确认了一张没有任何变化的卡片」。
+     */
+    private fun proposeSetting(args: JsonObject): ToolOutcome {
+        val gateway = settings
+            ?: throw ToolArgumentException("设置功能不可用（未注入 SettingsGateway）")
+        val key = args.requireString("key").trim()
+        val spec = SettingsGuide.specOf(key)
+            ?: throw ToolArgumentException(
+                "不支持修改设置项「$key」。可修改：" +
+                    SettingsGuide.settings.joinToString("、") { it.key },
+            )
+        val normalized = SettingsGuide.normalize(spec, args.requireString("value")).getOrElse {
+            throw ToolArgumentException(it.message ?: "设置值不合法")
+        }
+        val current = gateway.snapshot()[spec.key].orEmpty()
+        if (current == normalized) {
+            val payload = buildJsonObject {
+                put("status", "unchanged")
+                put(
+                    "message",
+                    "${spec.label}当前已经是「${SettingsGuide.displayValue(spec.key, normalized)}」，无需修改。",
+                )
+            }
+            return ToolOutcome.Read(payload.toString())
+        }
+
+        val reason = args.stringOrNull("reason")?.trim().orEmpty()
+        val action = PendingAction(
+            type = PendingAction.TYPE_SETTING,
+            settingKey = spec.key,
+            settingValue = normalized,
+            note = reason,
+        )
+        val payload = buildJsonObject {
+            put("status", "pending_confirmation")
+            put(
+                "message",
+                buildString {
+                    append("已生成设置变更卡片，用户点确认后才会生效。")
+                    if (spec.note.isNotBlank()) append(spec.note)
+                },
+            )
+            put(
+                "preview",
+                buildJsonObject {
+                    put("key", spec.key)
+                    put("label", spec.label)
+                    put("from", SettingsGuide.displayValue(spec.key, current))
+                    put("to", SettingsGuide.displayValue(spec.key, normalized))
+                },
+            )
+        }
+        return ToolOutcome.Write(payload.toString(), action)
+    }
+
     // ---- 写：卡片 ----
 
     private suspend fun proposeAddBill(args: JsonObject): ToolOutcome {
@@ -374,6 +491,14 @@ class ToolExecutor(
             put("time", zoned.toLocalTime().format(TIME_FORMAT))
         }
         put("note", action.note)
+        if (action.isSetting) {
+            val key = action.settingKey.orEmpty()
+            val value = action.settingValue.orEmpty()
+            put("key", key)
+            put("label", SettingsGuide.labelOf(key))
+            put("value", value)
+            put("display", SettingsGuide.displayValue(key, value))
+        }
     }
 
     // ---- 记忆 ----

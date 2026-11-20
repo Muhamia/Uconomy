@@ -34,6 +34,34 @@ class ToolExecutorTest : RepositoryTestBase() {
 
     private val memory = FakeMemory()
 
+    /** 设置网关的测试替身：记录写入次数，验证「只出卡片」的边界。 */
+    private class FakeSettings : SettingsGateway {
+        val values = linkedMapOf(
+            SettingsGuide.AI_ENABLED to "true",
+            SettingsGuide.AI_START_PAGE to "home",
+            SettingsGuide.AI_MISSED_REMINDER to "true",
+            SettingsGuide.AI_ASK_DELETE_SCREENSHOT to "true",
+            SettingsGuide.AUTO_RECORD_ENABLED to "false",
+            SettingsGuide.AUTO_RECORD_NOTIFY to "true",
+            SettingsGuide.AUTO_RECORD_REMIND to "true",
+            SettingsGuide.AUTO_RECORD_REMIND_TIME to "20:00",
+            SettingsGuide.WATCH_WECHAT to "true",
+            SettingsGuide.WATCH_ALIPAY to "true",
+            SettingsGuide.READ_ONLY_HAS_API_KEY to "false",
+        )
+        var applyCount = 0
+
+        override fun snapshot(): Map<String, String> = values
+
+        override fun apply(key: String, value: String): Result<Unit> {
+            applyCount++
+            values[key] = value
+            return Result.success(Unit)
+        }
+    }
+
+    private val settingsGateway = FakeSettings()
+
     @Before
     fun setUpExecutor() {
         executor = ToolExecutor(
@@ -41,6 +69,7 @@ class ToolExecutorTest : RepositoryTestBase() {
             memory = memory,
             zone = zone,
             now = { now },
+            settings = settingsGateway,
         )
     }
 
@@ -404,6 +433,90 @@ class ToolExecutorTest : RepositoryTestBase() {
 
         assertTrue(outcome is ToolOutcome.Error)
         assertTrue(outcome.content.contains("不存在"))
+    }
+
+    // ---- 设置 ----
+
+    @Test
+    fun `get_settings 返回当前值与可修改清单`() = runTest {
+        val outcome = executor.execute(ToolRegistry.GET_SETTINGS, "{}")
+
+        assertTrue(outcome is ToolOutcome.Read)
+        val content = outcome.content
+        assertTrue(content.contains("\"ai_enabled\""))
+        assertTrue(content.contains("\"display\":\"开启\""))
+        assertTrue(content.contains("\"editable_keys\""))
+        assertTrue(content.contains("propose_setting"))
+        // 只读项也要能回答「我现在配的什么」。
+        assertTrue(content.contains("\"ai_has_api_key\""))
+        assertTrue(content.contains("\"not_editable\""))
+    }
+
+    @Test
+    fun `propose_setting 只出卡片不写设置`() = runTest {
+        val outcome = executor.execute(
+            ToolRegistry.PROPOSE_SETTING,
+            """{"key":"ai_missed_reminder","value":"false","reason":"不想被提醒"}""",
+        )
+
+        assertTrue(outcome is ToolOutcome.Write)
+        val action = (outcome as ToolOutcome.Write).action
+        assertEquals(PendingAction.TYPE_SETTING, action.type)
+        assertEquals(SettingsGuide.AI_MISSED_REMINDER, action.settingKey)
+        assertEquals("false", action.settingValue)
+        assertEquals("不想被提醒", action.note)
+        // 工具本身绝不写设置，等用户确认。
+        assertEquals(0, settingsGateway.applyCount)
+        assertEquals("true", settingsGateway.values[SettingsGuide.AI_MISSED_REMINDER])
+    }
+
+    @Test
+    fun `propose_setting 目标值与当前一致时不生成卡片`() = runTest {
+        val outcome = executor.execute(
+            ToolRegistry.PROPOSE_SETTING,
+            """{"key":"ai_enabled","value":"开启"}""",
+        )
+
+        assertTrue(outcome is ToolOutcome.Read)
+        assertTrue(outcome.content.contains("无需修改"))
+        assertEquals(0, settingsGateway.applyCount)
+    }
+
+    @Test
+    fun `propose_setting 规范化提醒时间`() = runTest {
+        val outcome = executor.execute(
+            ToolRegistry.PROPOSE_SETTING,
+            """{"key":"auto_record_remind_time","value":"9:5"}""",
+        )
+
+        assertTrue(outcome is ToolOutcome.Write)
+        assertEquals(
+            "09:05",
+            (outcome as ToolOutcome.Write).action.settingValue,
+        )
+    }
+
+    @Test
+    fun `propose_setting 拒绝未知键与非法值`() = runTest {
+        val unknown = executor.execute(
+            ToolRegistry.PROPOSE_SETTING,
+            """{"key":"api_key","value":"sk-test"}""",
+        )
+        assertTrue(unknown is ToolOutcome.Error)
+        assertTrue(unknown.content.contains("不支持修改设置项"))
+
+        val badTime = executor.execute(
+            ToolRegistry.PROPOSE_SETTING,
+            """{"key":"auto_record_remind_time","value":"25:00"}""",
+        )
+        assertTrue(badTime is ToolOutcome.Error)
+        assertTrue(badTime.content.contains("HH:mm"))
+
+        val badBool = executor.execute(
+            ToolRegistry.PROPOSE_SETTING,
+            """{"key":"watch_wechat","value":"也许"}""",
+        )
+        assertTrue(badBool is ToolOutcome.Error)
     }
 
     // ---- 记忆 ----

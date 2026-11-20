@@ -79,6 +79,21 @@ class ContextBuilderTest {
     }
 
     @Test
+    fun `system prompt 注入设置目录与跳转协议`() {
+        val text = builder.build(
+            ContextRequest(history = emptyList(), userInput = "怎么设置 API Key"),
+        ).first().content.orEmpty()
+
+        assertTrue(text.contains("设置目录"))
+        assertTrue(text.contains("设置 → 自动记账"))
+        assertTrue(text.contains("设置 → AI"))
+        assertTrue(text.contains("API 配置"))
+        assertTrue(text.contains(ToolRegistry.GET_SETTINGS))
+        assertTrue(text.contains(ToolRegistry.PROPOSE_SETTING))
+        assertTrue(text.contains(SettingsGuide.JUMP_PREFIX))
+    }
+
+    @Test
     fun `记忆与摘要都进入 system`() {
         val messages = builder.build(
             ContextRequest(

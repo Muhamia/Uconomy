@@ -28,12 +28,15 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.text.input.KeyboardType
@@ -44,6 +47,7 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import com.uconomy.data.ai.AiSettings
 import com.uconomy.data.ai.ChatClient
 import com.uconomy.data.ai.SecretStore
+import com.uconomy.data.ai.SettingsGuide
 import com.uconomy.ui.common.showTransientMessage
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -65,6 +69,7 @@ fun AiConfigRoute(
     // 键盘弹出时内容区会变矮，Key 输入框在页面下方，必须主动滚到可见位置。
     val keyRequester = remember { BringIntoViewRequester() }
     val scope = rememberCoroutineScope()
+    var showKeyGuide by remember { mutableStateOf(false) }
 
     LaunchedEffect(state.errorMessage) {
         val message = state.errorMessage ?: return@LaunchedEffect
@@ -180,6 +185,17 @@ fun AiConfigRoute(
                 visualTransformation = PasswordVisualTransformation(),
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
             )
+
+            TextButton(onClick = { showKeyGuide = !showKeyGuide }) {
+                Text(if (showKeyGuide) "收起获取 Key 教程" else "如何获取 API Key")
+            }
+            if (showKeyGuide) {
+                Text(
+                    text = SettingsGuide.API_KEY_GUIDE,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
 
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Button(

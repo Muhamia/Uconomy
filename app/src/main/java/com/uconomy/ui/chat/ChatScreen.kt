@@ -63,6 +63,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
@@ -76,6 +77,7 @@ import com.uconomy.data.ai.AiRepository
 import com.uconomy.data.ai.AiSettings
 import com.uconomy.data.ai.ScreenshotEncoder
 import com.uconomy.data.ai.SecretStore
+import com.uconomy.data.ai.SettingsGuide
 import com.uconomy.data.model.AiMessage
 import com.uconomy.data.model.PendingAction
 import com.uconomy.ui.common.TransientMessage
@@ -102,6 +104,8 @@ fun ChatRoute(
     onMenuClick: () -> Unit,
     onNavigateToAiConfig: () -> Unit,
     onNavigateToSettings: () -> Unit,
+    /** AI 回答里 [[设置页:...]] 标记对应的按项跳转。 */
+    onNavigateToSetting: (String) -> Unit = {},
     /** 从漏记通知进来时预填的一句提问，进入后自动发送一次。 */
     initialPrompt: String? = null,
     onBack: (() -> Unit)? = null,
@@ -198,6 +202,7 @@ fun ChatRoute(
                     onMenuClick = onMenuClick,
                     onOpenSessions = { scope.launch { drawerState.open() } },
                     onBack = onBack,
+                    onNavigateToSetting = onNavigateToSetting,
                 )
             }
         }
@@ -215,6 +220,7 @@ private fun ChatScreen(
     onMenuClick: () -> Unit,
     onOpenSessions: () -> Unit,
     onBack: (() -> Unit)?,
+    onNavigateToSetting: (String) -> Unit,
 ) {
     var input by rememberSaveable { mutableStateOf("") }
     var editing by remember { mutableStateOf<Pair<Long, Int>?>(null) }
@@ -369,14 +375,31 @@ private fun ChatScreen(
                 }
 
                 items(visibleMessages, key = { it.id }) { item ->
+                    // 只解析 assistant：用户自己输入的文字原样显示，不做任何标记处理。
+                    val jumps = if (item.message.role == AiMessage.ROLE_ASSISTANT) {
+                        SettingsGuide.parseJumps(item.message.content)
+                    } else {
+                        null
+                    }
+                    val targets = jumps?.targets.orEmpty()
                     if (item.message.content.isNotBlank()) {
                         MessageBubble(
                             role = item.message.role,
-                            content = item.message.content,
+                            content = jumps?.text ?: item.message.content,
                         )
+                        if (targets.isNotEmpty()) {
+                            SettingJumpRow(
+                                targets = targets,
+                                onNavigate = onNavigateToSetting,
+                            )
+                        }
                     }
                     if (item.toolTraces.isNotEmpty()) {
                         ToolTraceRow(item.toolTraces)
+                    }
+                    // 跳转按钮与设置卡片是两种完成方式：按钮在上、卡片在下，中间用「或」分开。
+                    if (targets.isNotEmpty() && item.actions.any { it.isSetting }) {
+                        OrRow()
                     }
                     item.actions.forEachIndexed { index, action ->
                         key(item.id, index) {
@@ -410,7 +433,8 @@ private fun ChatScreen(
                         if (state.streamingText.isNotEmpty()) {
                             MessageBubble(
                                 role = AiMessage.ROLE_ASSISTANT,
-                                content = state.streamingText,
+                                // 流式阶段也可能已经吐出标记：先去掉，避免正文闪过 `[[设置页:…]]`。
+                                content = SettingsGuide.parseJumps(state.streamingText).text,
                             )
                         } else if (state.activeTools.isEmpty()) {
                             Text(
@@ -578,6 +602,41 @@ private fun MessageBubble(role: String, content: String) {
 }
 
 /**
+ * 设置问答下方的跳转按钮。
+ *
+ * 模型可能一次给出多个目标，但界面只保留第一个：设置是纵深菜单，
+ * 同时铺一排按钮反而让用户犹豫；其余路径正文里仍然写清楚了。
+ */
+@Composable
+private fun SettingJumpRow(targets: List<String>, onNavigate: (String) -> Unit) {
+    val target = targets.firstOrNull() ?: return
+    Row(modifier = Modifier.fillMaxWidth()) {
+        OutlinedButton(onClick = { onNavigate(target) }) {
+            Text(SettingsGuide.targetLabel(target))
+        }
+    }
+}
+
+/**
+ * 设置跳转按钮与设置卡片之间的「或」：两种完成方式二选一。
+ *
+ * 只在同一条消息同时给出跳转按钮和设置卡片时出现；
+ * 单独一种方式时没有歧义，不需要这个字。
+ */
+@Composable
+private fun OrRow() {
+    Text(
+        text = "或",
+        style = MaterialTheme.typography.bodySmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        textAlign = TextAlign.Center,
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(vertical = 4.dp),
+    )
+}
+
+/**
  * 工具调用链：默认折叠成一行「查看工具调用（N）」。
  *
  * 这是作品里最该被看到的部分——它证明回答里的数字真的来自本地账本，
@@ -734,6 +793,7 @@ private fun SetupHint(
     onOpenSettings: () -> Unit,
     onConfigure: () -> Unit,
 ) {
+    var showKeyGuide by remember { mutableStateOf(false) }
     Surface(
         color = MaterialTheme.colorScheme.surfaceVariant,
         modifier = Modifier
@@ -773,6 +833,26 @@ private fun SetupHint(
                 onClick = if (needsSettings) onOpenSettings else onConfigure,
             ) {
                 Text(if (needsSettings) "去设置" else "去配置 API")
+            }
+
+            // 没有 Key 时模型不可用，教程必须随包本地展示，不能指望 AI 自己回答。
+            if (!state.hasApiKey) {
+                TextButton(onClick = { showKeyGuide = !showKeyGuide }) {
+                    Text(if (showKeyGuide) "收起获取 Key 教程" else "如何获取 API Key")
+                }
+                if (showKeyGuide) {
+                    Surface(
+                        color = MaterialTheme.colorScheme.surface,
+                        shape = RoundedCornerShape(8.dp),
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Text(
+                            text = SettingsGuide.API_KEY_GUIDE,
+                            style = MaterialTheme.typography.bodySmall,
+                            modifier = Modifier.padding(10.dp),
+                        )
+                    }
+                }
             }
         }
     }

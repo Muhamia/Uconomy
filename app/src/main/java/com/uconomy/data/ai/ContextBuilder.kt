@@ -93,6 +93,8 @@ class ContextBuilder(
             if (request.incomeCategories.isNotEmpty()) {
                 appendLine("可用收入分类：${request.incomeCategories.joinToString("、")}")
             }
+            appendLine()
+            appendLine(SettingsGuide.SETTINGS_KB)
             if (request.memory.isNotBlank()) {
                 appendLine()
                 appendLine("用户长期记忆（由用户与历史对话沉淀，可信但不要外传）：")

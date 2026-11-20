@@ -42,6 +42,7 @@ import com.uconomy.data.ai.AiStartPage
 import com.uconomy.data.ai.ChatClient
 import com.uconomy.data.ai.MemoryStore
 import com.uconomy.data.ai.SecretStore
+import com.uconomy.data.ai.SettingsGuide
 import com.uconomy.data.repository.LedgerRepository
 import com.uconomy.data.settings.AutoRecordSettings
 import com.uconomy.data.settings.NoticeGate
@@ -521,6 +522,20 @@ fun UconomyApp(
                     onNavigateToAiConfig = { navController.navigate(Routes.AI_CONFIG) },
                     onNavigateToSettings = {
                         navController.navigate(Routes.SETTINGS) { launchSingleTop = true }
+                    },
+                    // AI 回答「怎么设置」时附带的按项跳转；键来自 SettingsGuide.Target。
+                    onNavigateToSetting = { target ->
+                        val route = when (target) {
+                            SettingsGuide.Target.AUTO_RECORD -> Routes.SETTINGS_AUTO_RECORD
+                            SettingsGuide.Target.AI -> Routes.SETTINGS_AI
+                            SettingsGuide.Target.AI_CONFIG -> Routes.AI_CONFIG
+                            SettingsGuide.Target.AI_MEMORY -> Routes.AI_MEMORY
+                            SettingsGuide.Target.CATEGORIES -> Routes.categories(false)
+                            SettingsGuide.Target.ABOUT -> Routes.ABOUT
+                            SettingsGuide.Target.FAQ -> Routes.FAQ
+                            else -> Routes.SETTINGS
+                        }
+                        navController.navigate(route) { launchSingleTop = true }
                     },
                     // 只有「启动页是对话页」时顶栏才显示返回箭头；从抽屉进来走菜单按钮。
                     // 漏记通知会带一句预填提问，进入对话页后自动发送。

@@ -58,14 +58,14 @@ data class AiMessage(
 }
 
 /**
- * AI 想对账目做的一次写操作。
+ * AI 想对账目或设置做的一次写操作。
  *
  * 写工具**不会**直接落库，只产出一张卡片；用户点确认后才由 `AiRepository` 转成
- * Repository 调用。状态随消息一起持久化，杀掉进程再回来仍可确认。
+ * Repository / SettingsGateway 调用。状态随消息一起持久化，杀掉进程再回来仍可确认。
  */
 @Serializable
 data class PendingAction(
-    /** add / update / delete。 */
+    /** add / update / delete / setting。 */
     val type: String,
     val status: String = STATUS_PENDING,
     /** update / delete 必填；add 为 null。 */
@@ -76,19 +76,26 @@ data class PendingAction(
     val time: Long? = null,
     val isIncome: Boolean? = null,
     val note: String = "",
+    /** setting 卡片的目标键，取值见 `SettingsGuide.settings`。 */
+    val settingKey: String? = null,
+    /** setting 卡片的新值，已由工具层规范化。 */
+    val settingValue: String? = null,
 ) {
     val isPending: Boolean get() = status == STATUS_PENDING
+
+    val isSetting: Boolean get() = type == TYPE_SETTING
 
     companion object {
         const val TYPE_ADD = "add"
         const val TYPE_UPDATE = "update"
         const val TYPE_DELETE = "delete"
+        const val TYPE_SETTING = "setting"
 
         const val STATUS_PENDING = "pending"
         const val STATUS_CONFIRMED = "confirmed"
         const val STATUS_DISMISSED = "dismissed"
 
-        val TYPES = setOf(TYPE_ADD, TYPE_UPDATE, TYPE_DELETE)
+        val TYPES = setOf(TYPE_ADD, TYPE_UPDATE, TYPE_DELETE, TYPE_SETTING)
     }
 }
 

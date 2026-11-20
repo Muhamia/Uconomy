@@ -61,6 +61,35 @@ class AiRepositoryTest : RepositoryTestBase() {
     private lateinit var secrets: SecretStore
     private val json = Json { ignoreUnknownKeys = true }
 
+    /** 设置写入的测试替身：记录「确实被调用了几次、键值是什么」。 */
+    private class FakeSettingsGateway : SettingsGateway {
+        val values = linkedMapOf(
+            SettingsGuide.AI_ENABLED to "true",
+            SettingsGuide.AI_MISSED_REMINDER to "true",
+            SettingsGuide.AUTO_RECORD_REMIND_TIME to "20:00",
+        )
+        var applyCount = 0
+            private set
+        var lastKey: String? = null
+            private set
+        var lastValue: String? = null
+            private set
+        var failure: String? = null
+
+        override fun snapshot(): Map<String, String> = values
+
+        override fun apply(key: String, value: String): Result<Unit> {
+            applyCount++
+            lastKey = key
+            lastValue = value
+            failure?.let { return Result.failure(IllegalStateException(it)) }
+            values[key] = value
+            return Result.success(Unit)
+        }
+    }
+
+    private val settingsGateway = FakeSettingsGateway()
+
     @Before
     fun setUpAi() {
         context.getSharedPreferences(AiSettings.FILE_NAME, Context.MODE_PRIVATE)
@@ -69,19 +98,28 @@ class AiRepositoryTest : RepositoryTestBase() {
         secrets = SecretStore(context, FakeCipher())
     }
 
-    private fun repository(client: ChatClient): AiRepository = AiRepository(
+    private fun repository(
+        client: ChatClient,
+        gateway: SettingsGateway? = settingsGateway,
+    ): AiRepository = AiRepository(
         db = db,
         ledger = repo,
         settings = settings,
         secrets = secrets,
         engine = ChatEngine(
             client = client,
-            executor = ToolExecutor(repository = repo, zone = zone, now = { now }),
+            executor = ToolExecutor(
+                repository = repo,
+                zone = zone,
+                now = { now },
+                settings = gateway,
+            ),
             contextBuilder = ContextBuilder(zone = zone, now = { now }),
         ),
         compressor = Compressor(client),
         zone = zone,
         now = { now },
+        settingsGateway = gateway,
     )
 
     private fun enableAi() {
@@ -95,6 +133,14 @@ class AiRepositoryTest : RepositoryTestBase() {
             index = 0,
             id = "c0",
             name = ToolRegistry.PROPOSE_ADD_BILL,
+            argumentsFragment = arguments,
+        )
+
+    private fun settingCall(arguments: String): ChatStreamEvent.ToolCallDelta =
+        ChatStreamEvent.ToolCallDelta(
+            index = 0,
+            id = "s0",
+            name = ToolRegistry.PROPOSE_SETTING,
             argumentsFragment = arguments,
         )
 
@@ -406,6 +452,107 @@ class AiRepositoryTest : RepositoryTestBase() {
         assertTrue(result.isFailure)
         // 账单仍是确认时的金额。
         assertEquals(50.0, repo.billsBetween(dayOf(now, zone)).first().single().amount, 0.0001)
+    }
+
+    @Test
+    fun `设置卡片确认后才真正写入设置`() = runTest {
+        enableAi()
+        val gateway = FakeSettingsGateway()
+        val ai = repository(
+            FakeChatClient(
+                listOf(
+                    listOf(
+                        settingCall(
+                            """{"key":"ai_missed_reminder","value":"false","reason":"不想被提醒"}""",
+                        ),
+                        ChatStreamEvent.Completed,
+                    ),
+                    listOf(ChatStreamEvent.TextDelta("请确认"), ChatStreamEvent.Completed),
+                ),
+            ),
+            gateway,
+        )
+        val sessionId = ai.ensureSession()
+        ai.send(sessionId, "关掉漏记提醒").toList()
+
+        val assistant = ai.messages(sessionId).first().last { it.role == AiMessage.ROLE_ASSISTANT }
+        val action = actionsOf(assistant).single()
+        assertEquals(PendingAction.TYPE_SETTING, action.type)
+        assertEquals(SettingsGuide.AI_MISSED_REMINDER, action.settingKey)
+        assertEquals("false", action.settingValue)
+        // 生成卡片时还没有写设置。
+        assertEquals(0, gateway.applyCount)
+
+        assertTrue(ai.confirmAction(assistant.id, 0).isSuccess)
+        assertEquals(1, gateway.applyCount)
+        assertEquals(SettingsGuide.AI_MISSED_REMINDER, gateway.lastKey)
+        assertEquals("false", gateway.lastValue)
+
+        val confirmed = ai.messages(sessionId).first()
+            .last { it.role == AiMessage.ROLE_ASSISTANT }
+        assertEquals(PendingAction.STATUS_CONFIRMED, actionsOf(confirmed).single().status)
+    }
+
+    @Test
+    fun `忽略设置卡片不会写设置`() = runTest {
+        enableAi()
+        val gateway = FakeSettingsGateway()
+        val ai = repository(
+            FakeChatClient(
+                listOf(
+                    listOf(
+                        settingCall("""{"key":"watch_wechat","value":"false"}"""),
+                        ChatStreamEvent.Completed,
+                    ),
+                    listOf(ChatStreamEvent.TextDelta("请确认"), ChatStreamEvent.Completed),
+                ),
+            ),
+            gateway,
+        )
+        val sessionId = ai.ensureSession()
+        ai.send(sessionId, "别监听微信").toList()
+
+        val assistant = ai.messages(sessionId).first().last { it.role == AiMessage.ROLE_ASSISTANT }
+        assertTrue(ai.dismissAction(assistant.id, 0).isSuccess)
+
+        assertEquals(0, gateway.applyCount)
+        val dismissed = ai.messages(sessionId).first()
+            .last { it.role == AiMessage.ROLE_ASSISTANT }
+        assertEquals(PendingAction.STATUS_DISMISSED, actionsOf(dismissed).single().status)
+    }
+
+    @Test
+    fun `设置写入失败时卡片保持待确认`() = runTest {
+        enableAi()
+        val gateway = FakeSettingsGateway().apply {
+            // 当前为关闭，才能生成「打开 AI」的卡片；再用失败模拟未同意隐私。
+            values[SettingsGuide.AI_ENABLED] = "false"
+            failure = "请先在「设置 → AI」手动同意隐私说明"
+        }
+        val ai = repository(
+            FakeChatClient(
+                listOf(
+                    listOf(
+                        settingCall("""{"key":"ai_enabled","value":"true"}"""),
+                        ChatStreamEvent.Completed,
+                    ),
+                    listOf(ChatStreamEvent.TextDelta("请确认"), ChatStreamEvent.Completed),
+                ),
+            ),
+            gateway,
+        )
+        val sessionId = ai.ensureSession()
+        ai.send(sessionId, "打开 AI").toList()
+
+        val assistant = ai.messages(sessionId).first().last { it.role == AiMessage.ROLE_ASSISTANT }
+        val result = ai.confirmAction(assistant.id, 0)
+
+        assertTrue(result.isFailure)
+        assertTrue(result.exceptionOrNull()?.message.orEmpty().contains("隐私"))
+        val after = ai.messages(sessionId).first()
+            .last { it.role == AiMessage.ROLE_ASSISTANT }
+        // 失败不落「已确认」，用户可以改完再点。
+        assertEquals(PendingAction.STATUS_PENDING, actionsOf(after).single().status)
     }
 
     @Test
