@@ -218,7 +218,7 @@ Architecture 文档要求数据层作为「唯一可信数据源（SSOT）」暴
 ```
 app/src/main/java/com/uconomy/
 ├── UconomyApplication.kt            # 应用入口：持有 AppContainer
-├── MainActivity.kt                  # 唯一 Activity：只负责建立 Compose 内容树
+├── MainActivity.kt                  # 唯一 Activity：建立 Compose 内容树 + 通知跳转时清理本应用通知
 ├── di/
 │   └── AppContainer.kt              # 手工 DI：Database / Repository / 自动记账与 AI 设置 / 提醒调度（懒加载单例）
 ├── data/
@@ -371,7 +371,7 @@ app/src/test/java/com/uconomy/
 │   └── ScreenshotDeleterTest.kt         # picker Uri → MediaStore Uri 换算
 └── ui/pending/PendingViewModelTest.kt
 
-app/src/main/AndroidManifest.xml      # Application、MainActivity（竖屏）、监听服务、两个 receiver
+app/src/main/AndroidManifest.xml      # Application、MainActivity（竖屏）、监听服务、三个 receiver（每日提醒 / 开机重排 / 延迟记账通知）
 app/schemas/                          # Room 导出的 schema 契约快照（当前 4.json），随版本一起提交
 ```
 
@@ -917,7 +917,7 @@ A：设计书指定 `Double`（REAL 列）。所有写入口都会四舍五入�
 A：不会——没有使用 `fallbackToDestructiveMigration()`。升级必须写 `Migration`，schema JSON 已纳入版本控制便于对比。
 
 **Q：这个仓库有 UI 吗？**
-A：有。`MainActivity` 只负责建立 Compose 内容树，页面全部在 `ui/` 下，通过 `container.ledgerRepository`
+A：有。`MainActivity` 负责建立 Compose 内容树，并在从通知进入时把目标路由交给 `UconomyApp`、清掉本应用通知；页面全部在 `ui/` 下，通过 `container.ledgerRepository`
 取数据层；数据层本身仍然可以在无 UI 的情况下单独测试。
 
 **Q：测试为什么不用模拟器？**
@@ -1186,6 +1186,7 @@ DailyReminderRunner.run(now)
 | `AutoRecordNotifier.notify(billId, notice)` | 逐笔记账通知，渠道 `auto_record_v2`（`IMPORTANCE_HIGH`，后台也更可能立即投递），`notificationId = 10000 + billId % 100000`，不与每日提醒的 1001/1002 冲突；点击跳待归类 |
 | `AutoRecordNotifyScheduler.schedule(billId)` | 用 `AlarmManager` 在 1 秒后触发 `AutoRecordNotifyReceiver`：通知与微信支付通知错开，且闹钟会短暂唤醒应用，降低 ROM 暂缓后台通知的概率；拿不到精确闹钟时降级为 `setAndAllowWhileIdle` |
 | `AutoRecordNotifyReceiver.onReceive` | 只带 `billId`，重新查库后再发；1 秒内账单被删或开关被关就不发，`goAsync()` + `finally { finish() }` |
+| `AutoRecordNotifier.cancelAll()` | 从通知进入应用（`onCreate` / `onNewIntent`）时清掉本应用通知：`autoCancel` 在部分 ROM 上不可靠，且延迟通知可能在点击之后才发出 |
 | `UconomyNotificationListenerService.onListenerDisconnected` | 系统解绑监听后立刻 `requestRebind`：否则要等用户下次打开应用才恢复，表现为「支付后很久才记账」 |
 | `ReminderNotifier.cancel()` | 待归类清零时撤掉通知栏里的旧提醒 |
 | `BootReceiver.onReceive` | `BOOT_COMPLETED` / `MY_PACKAGE_REPLACED` / `TIME_SET` / `TIMEZONE_CHANGED` → `reschedule()` |

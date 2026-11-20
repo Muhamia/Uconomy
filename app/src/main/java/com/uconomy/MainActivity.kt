@@ -36,7 +36,11 @@ class MainActivity : ComponentActivity() {
 
         val container = (application as UconomyApplication).container
         val repository = container.ledgerRepository
-        startRoute = intent?.getStringExtra(EXTRA_START_ROUTE)
+        val incomingRoute = intent?.getStringExtra(EXTRA_START_ROUTE)
+        // 从通知进入时主动清掉本应用的通知：autoCancel 在部分 ROM 上不可靠，
+        // 而记账通知又延迟 1 秒由闹钟发出，可能在点击之后才出现。
+        if (incomingRoute != null) container.autoRecordNotifier.cancelAll()
+        startRoute = incomingRoute
 
         setContent {
             UconomyTheme {
@@ -61,7 +65,10 @@ class MainActivity : ComponentActivity() {
         super.onNewIntent(intent)
         setIntent(intent)
         // 复用已在栈顶的实例时，只有这里能拿到新的跳转目标。
-        intent.getStringExtra(EXTRA_START_ROUTE)?.let { startRoute = it }
+        intent.getStringExtra(EXTRA_START_ROUTE)?.let { route ->
+            (application as? UconomyApplication)?.container?.autoRecordNotifier?.cancelAll()
+            startRoute = route
+        }
     }
 
     companion object {

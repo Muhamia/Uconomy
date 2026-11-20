@@ -80,6 +80,20 @@ class AutoRecordNotifier(private val context: Context) {
         true
     }.getOrDefault(false)
 
+    /**
+     * 用户从通知进入应用后，清掉本应用当前展示的通知。
+     *
+     * `setAutoCancel(true)` 在部分 ROM 上并不可靠；另外通知本身延迟 1 秒由闹钟发出，
+     * 用户可能在通知出现前就点进了应用，所以进入时再主动清一次，
+     * 避免「已经点进来了，通知还挂在通知栏」。
+     *
+     * 用 cancelAll 而不是按 id 枚举：本应用只有每日提醒与记账通知两类，
+     * 用户既然已经进入应用，两类通知都已经过时。
+     */
+    fun cancelAll() {
+        NotificationManagerCompat.from(context).cancelAll()
+    }
+
     /** 每笔账单一个 id；偏移 [ID_BASE] 是为了不撞上每日提醒的固定 id（1001/1002）。 */
     private fun notificationId(billId: Long): Int =
         ID_BASE + (billId % ID_RANGE).toInt()
